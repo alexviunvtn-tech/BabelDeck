@@ -279,6 +279,7 @@ def main() -> int:
     from agent_panel.ui.main_window import MainWindow
     from agent_panel.ui.splash import BootSplash
     from agent_panel.ui.theme import apply_theme, load_theme
+    from agent_panel.workspace import Workspace
 
     from agent_panel.console import attach_hidden_console, redirect_output
 
@@ -300,20 +301,9 @@ def main() -> int:
     worker = TranslationWorker(CT2Translator(MODELS_DIR))
     worker.start()
 
-    window = MainWindow(store, theme)
+    workspace = Workspace(store, worker, theme)
+    window = MainWindow(store, theme, workspace)
     window.show_warnings(warnings)
-    controllers: dict[int, ChatController] = {}
-
-    def open_chat(chat_id: int) -> None:
-        if chat_id not in controllers:
-            channel, chat = next((ch, c) for ch in store.channels() for c in store.chats(ch.id) if c.id == chat_id)
-            ctrl = ChatController(chat, channel, store, worker, session_factory(chat, store), window.theme)
-            ctrl.status_changed.connect(lambda cid, st, ch=channel.id: window.sidebar.set_thread_status(cid, ch, st))
-            controllers[chat_id] = ctrl
-            window.set_chat_widget(chat_id, ctrl.widget)
-        for cid, ctrl in controllers.items():
-            ctrl.set_active(cid == chat_id)
-        window.show_chat(chat_id)
 
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):
         splash = BootSplash(theme)
@@ -323,7 +313,6 @@ def main() -> int:
     else:
         window.show()
     code = app.exec()
-    for ctrl in controllers.values():
-        ctrl.close()
+    workspace.shutdown()
     worker.shutdown()
     return code

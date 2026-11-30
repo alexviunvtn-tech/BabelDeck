@@ -32,6 +32,7 @@ class Workspace(QObject):
     thread_opened = Signal(int)  # chat_id
     notify = Signal(str, str, int)  # title, body, chat_id
     brief_changed = Signal(int)  # channel_id: the brief or its translation state changed
+    thread_status = Signal(int, int, str)  # chat_id, channel_id, idle | working | needs_permission | new
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
                  session_factory: Callable[[Chat, Store], SessionFactory] = default_session_factory):
@@ -56,6 +57,7 @@ class Workspace(QObject):
                                   self._factory(chat, self._store), self._theme,
                                   brief=lambda: self.brief_for_prompt(chat.channel_id))
             ctrl.order_sent.connect(self._on_order_sent)
+            ctrl.status_changed.connect(self._on_status_changed)
             ctrl.turn_finished.connect(self._on_turn_finished)
             ctrl.turn_failed.connect(self._on_turn_failed)
             ctrl.permission_waiting.connect(self._on_permission_waiting)
@@ -89,7 +91,8 @@ class Workspace(QObject):
     def close_thread(self, chat_id: int) -> None:
         ctrl = self._controllers.pop(chat_id, None)
         if ctrl is not None:
-            for sig, slot in ((ctrl.order_sent, self._on_order_sent), (ctrl.turn_finished, self._on_turn_finished),
+            for sig, slot in ((ctrl.order_sent, self._on_order_sent), (ctrl.status_changed, self._on_status_changed),
+                              (ctrl.turn_finished, self._on_turn_finished),
                               (ctrl.turn_failed, self._on_turn_failed),
                               (ctrl.permission_waiting, self._on_permission_waiting),
                               (ctrl.message_translated, self._on_message_translated)):
@@ -212,6 +215,9 @@ class Workspace(QObject):
         task = self._store.task_for_chat(chat_id)
         if task is not None and task.status != "done":
             self._store.update_task(task.id, **fields)
+
+    def _on_status_changed(self, chat_id: int, status: str) -> None:
+        self.thread_status.emit(chat_id, self._controllers[chat_id].chat.channel_id, status)
 
     def _on_order_sent(self, chat_id: int) -> None:
         task = self._store.task_for_chat(chat_id)

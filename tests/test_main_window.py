@@ -1,0 +1,108 @@
+from pathlib import Path
+
+import pytest
+
+from agent_panel.store import Store
+from agent_panel.translate.worker import TranslationWorker
+from agent_panel.ui.channel_view import ChannelView
+from agent_panel.ui.main_window import MainWindow
+from agent_panel.ui.theme import load_theme
+from agent_panel.workspace import Workspace
+from conftest import FakeTranslator
+from fakes import FakeSession
+
+
+@pytest.fixture
+def env(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    worker = TranslationWorker(FakeTranslator())
+    worker.start()
+    theme = load_theme("default")
+    ws = Workspace(store, worker, theme,
+                   session_factory=lambda chat, _s: lambda cid, cwd, sid: FakeSession(cid, cwd, sid, ["WAIT"]))
+    ch = store.add_channel("game", Path("."))
+    chats = [store.add_chat(ch.id, f"t{i}", "claude") for i in range(3)]
+    w = MainWindow(store, theme, ws)
+    qtbot.addWidget(w)
+    yield w, store, ws, ch, chats
+    ws.shutdown()
+    worker.shutdown()
+
+
+def test_window_title_from_theme(qtbot, tmp_path, env):
+    w, store, ws, *_ = env
+    assert w.windowTitle() == "BabelDeck"
+    theme = load_theme("default")
+    theme._data["brand"]["title"] = "My Deck"
+    other = MainWindow(store, theme, ws)
+    qtbot.addWidget(other)
+    assert other.windowTitle() == "My Deck"
+
+
+def test_open_thread_replaces_pane(env):
+    w, store, ws, ch, (a, b, c) = env
+    w.open_thread(a.id)
+    w.open_thread(b.id)
+    assert w.pane_ids() == [b.id]
+    assert not w.thread_area.isHidden()
+
+
+def test_split_shows_two_panes(env):
+    w, store, ws, ch, (a, b, c) = env
+    w.open_thread(a.id)
+    w.open_thread(b.id, split=True)
+    assert w.pane_ids() == [a.id, b.id]
+    w.open_thread(a.id)  # already open: nothing moves
+    assert w.pane_ids() == [a.id, b.id]
+
+
+def test_third_split_replaces_oldest(env):
+    w, store, ws, ch, (a, b, c) = env
+    w.open_thread(a.id)
+    w.open_thread(b.id, split=True)
+    w.open_thread(c.id, split=True)
+    assert w.pane_ids() == [b.id, c.id]
+
+
+def test_split_button_opens_next_beside(env):
+    w, store, ws, ch, (a, b, c) = env
+    w.open_thread(a.id)
+    w.pane(a.id).split_requested.emit(a.id)
+    w.open_thread(b.id)
+    assert w.pane_ids() == [a.id, b.id]
+    w.open_thread(c.id)  # one split only: the next plain open replaces again
+    assert w.pane_ids() == [a.id, c.id]
+
+
+def test_close_pane(env):
+    w, store, ws, ch, (a, b, c) = env
+    w.open_thread(a.id)
+    w.open_thread(b.id, split=True)
+    w.pane(a.id).close_requested.emit(a.id)
+    assert w.pane_ids() == [b.id]
+    w.close_pane(b.id)
+    assert w.pane_ids() == [] and w.thread_area.isHidden()
+    w.open_thread(a.id)  # the thread's widget survived its pane
+    assert w.pane_ids() == [a.id]
+
+
+def test_channel_selected_shows_channel_view(env, qtbot):
+    w, store, ws, ch, (a, b, c) = env
+    w.sidebar.select_channel(ch.id)
+    view = w.center.currentWidget()
+    assert isinstance(view, ChannelView) and view.channel_id == ch.id
+    view.thread_requested.emit(b.id)
+    assert w.pane_ids() == [b.id]
+
+
+def test_posting_opens_the_new_thread(env):
+    w, store, ws, ch, _ = env
+    ws.post(ch.id, "@agy go", "@agy иди")
+    new = store.chats(ch.id)[-1]
+    assert w.pane_ids() == [new.id]
+
+
+def test_thread_status_reaches_sidebar(env, qtbot):
+    w, store, ws, ch, _ = env
+    ws.post(ch.id, "@agy go", "@agy иди")
+    qtbot.waitUntil(lambda: w.sidebar.badge(ch.id).property("status") == "working", timeout=3000)

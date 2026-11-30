@@ -5,7 +5,7 @@
     "panel_alt": "#172133",
     "text": "#d8e3f0",
     "text_dim": "#7d8ba1",
-    "accent": "#2ee6d6",
+    "accent": "#FF8800",
     "accent2": "#7c5cff",
     "ok": "#3ddc84",
     "warn": "#ffb547",
@@ -27,5 +27,9 @@
     "grid_color": "#1f6f8b",
     "glow_color": "#2ee6d6",
     "logo": "splash/logo.svg"
+  },
+  "brand": {
+    "title": "BabelDeck",
+    "splash_text": "BABELDECK"
   }
 }

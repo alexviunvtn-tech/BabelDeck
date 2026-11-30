@@ -61,6 +61,17 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #ThreadPreview[status="done"] { border-color: {{colors.ok}}; color: {{colors.text_dim}}; }
 #OpenThreadButton { background: transparent; border: none; color: {{colors.accent}}; padding: 0; }
 
+/* ---- thread pane ---- */
+#ThreadHeader { background: {{colors.panel}}; border-bottom: 1px solid {{colors.border}}; }
+#ThreadPane { border-left: 1px solid {{colors.border}}; }
+#ThreadTitle { font-weight: bold; }
+#ThreadStatus { color: {{colors.text_dim}}; padding: 0 6px; }
+#ThreadStatus[status="working"] { color: {{colors.accent}}; }
+#ThreadStatus[status="needs_review"] { color: {{colors.warn}}; }
+#ThreadStatus[status="done"] { color: {{colors.ok}}; }
+#DoneButton:enabled { border-color: {{colors.ok}}; }
+#ReturnButton:enabled { border-color: {{colors.warn}}; }
+
 /* ---- chat ---- */
 #ChatView { background: {{colors.bg}}; }
 #UserBubble { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 8px; }

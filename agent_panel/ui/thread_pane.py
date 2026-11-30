@@ -1,0 +1,101 @@
+"""One open thread on the right: header (agent, #id title, task status, Done / Return / Split / Close) and the chat."""
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from agent_panel.app import ChatController
+from agent_panel.store import Store
+from agent_panel.workspace import Workspace
+
+from .theme import Theme
+
+_STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs review", "done": "done"}
+
+
+class ThreadPane(QWidget):
+    split_requested = Signal(int)  # chat_id
+    close_requested = Signal(int)  # chat_id
+
+    def __init__(self, controller: ChatController, store: Store, workspace: Workspace, theme: Theme):
+        super().__init__()
+        self.setObjectName("ThreadPane")
+        self.controller = controller
+        self.chat_id = controller.chat.id
+        self._store, self._ws = store, workspace
+
+        header = QFrame()
+        header.setObjectName("ThreadHeader")
+        icon = QLabel()
+        icon.setPixmap(theme.icon(controller.chat.agent).pixmap(18, 18))
+        self.title = QLabel()
+        self.title.setObjectName("ThreadTitle")
+        self.status = QLabel()
+        self.status.setObjectName("ThreadStatus")
+        self.done_button = self._button("Done", "DoneButton", theme.icon("done"), "Accept the work: the task is done")
+        self.return_button = self._button("Return", "ReturnButton", theme.icon("return"),
+                                          "Send the work back with a comment")
+        self.split_button = self._button("Split", "SplitButton", theme.icon("split"),
+                                         "Open the next thread beside this one")
+        self.close_button = self._button("Close", "ClosePaneButton", theme.icon("deny"), "Close this pane")
+        self.done_button.clicked.connect(self._done)
+        self.return_button.clicked.connect(self._return)
+        self.split_button.clicked.connect(lambda: self.split_requested.emit(self.chat_id))
+        self.close_button.clicked.connect(lambda: self.close_requested.emit(self.chat_id))
+        row = QHBoxLayout(header)
+        row.addWidget(icon)
+        row.addWidget(self.title, 1)
+        row.addWidget(self.status)
+        for b in (self.done_button, self.return_button, self.split_button, self.close_button):
+            row.addWidget(b)
+        self.header_row = row  # D1 adds the thread menu here
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(header)
+        lay.addWidget(controller.widget, 1)
+        controller.widget.show()
+        workspace.activity_changed.connect(self.refresh)
+        self.refresh()
+
+    def _button(self, text, name, icon, tip) -> QPushButton:
+        b = QPushButton(text)
+        b.setObjectName(name)
+        b.setIcon(icon)
+        b.setToolTip(tip)
+        return b
+
+    def release(self) -> None:
+        """Takes the chat widget back out before this pane is deleted: the thread's controller keeps it."""
+        self.controller.widget.setParent(None)
+
+    def refresh(self) -> None:
+        if not self._store.chat_exists(self.chat_id):
+            return
+        chat = self._store.chat(self.chat_id)
+        self.title.setText(f"#{chat.id} {chat.title}")
+        task = self._store.task_for_chat(self.chat_id)
+        self.status.setText(_STATUS_TEXT[task.status] if task else "")
+        self.status.setProperty("status", task.status if task else "")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+        review = task is not None and task.status == "needs_review"
+        self.done_button.setEnabled(review)
+        self.return_button.setEnabled(review)
+
+    def ask_comment(self) -> str | None:
+        text, ok = QInputDialog.getMultiLineText(self, "Return", "What should be fixed?")
+        return text.strip() if ok and text.strip() else None
+
+    def _done(self) -> None:
+        task = self._store.task_for_chat(self.chat_id)
+        if task is not None:
+            self._ws.mark_done(task.id)
+
+    def _return(self) -> None:
+        task = self._store.task_for_chat(self.chat_id)
+        comment = self.ask_comment() if task is not None else None
+        if comment:
+            self._ws.translate(comment, lambda en: self._send_return(task.id, en or comment, comment))
+
+    def _send_return(self, task_id: int, comment_en: str, comment_ru: str) -> None:
+        if self._store.chat_exists(self.chat_id):  # deleted while the comment was being translated
+            self._ws.return_task(task_id, comment_en, comment_ru)

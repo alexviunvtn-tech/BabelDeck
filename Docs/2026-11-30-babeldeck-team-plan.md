@@ -346,8 +346,8 @@ class Workspace(QObject):
   - `ThreadPane(QWidget)` (objectName `ThreadPane`): шапка `ThreadHeader` (иконка агента, `#id title`, статус задачи, кнопки `Done` (`DoneButton`), `Return` (`ReturnButton`, спрашивает комментарий и отправляет через `workspace.return_task`), `Split` (`SplitButton`), `Close` (`ClosePaneButton`)), ниже `controller.widget` (ChatView + Composer). `Done` и `Return` активны только при статусе `needs_review`.
   - `MainWindow` — три колонки: `Sidebar` | центральный стек (`ChannelView` / `ActivityView` / `SearchView`) | правая зона `ThreadArea` (`QSplitter`, 0–2 панели). Методы: `open_thread(chat_id, split: bool = False)` — без `split` заменяет правую панель, со `split` добавляет вторую (третья заменяет самую старую); `close_pane(chat_id)`. Заголовок окна — `theme.value("brand.title")`.
 
-- [ ] **Step 1: Тесты:** `test_open_thread_replaces_pane`; `test_split_shows_two_panes`; `test_third_split_replaces_oldest`; `test_done_return_enabled_only_in_review`; `test_return_asks_comment_and_calls_workspace` (диалог подменяется заглушкой); `test_window_title_from_theme`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): thread pane and split view`.
+- [x] **Step 1: Тесты:** `test_open_thread_replaces_pane`; `test_split_shows_two_panes`; `test_third_split_replaces_oldest`; `test_done_return_enabled_only_in_review`; `test_return_asks_comment_and_calls_workspace` (диалог подменяется заглушкой); `test_window_title_from_theme`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): thread pane and split view`.
 
 ### Task C4: Редактор брифа
 

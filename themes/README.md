@@ -30,6 +30,8 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `splash.enabled`, `splash.duration_ms` | boot splash on/off by default, how long it stays after the checks |
 | `splash.grid_color`, `splash.glow_color` | splash grid and glow colors |
 | `splash.logo` | path of the splash logo inside the theme |
+| `brand.title` | window title (default `BabelDeck`) |
+| `brand.splash_text` | big word on the boot splash (default `BABELDECK`) |
 
 ## Icons
 
@@ -46,7 +48,13 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ChannelItem` | channel row; property `archived` = `true` / `false` |
 | `ChannelName` | channel name in that row |
 | `ShowArchivedToggle` | "Show archived" switch |
-| `EmptyHint` | hint shown when no chat is open |
+| `EmptyHint` | hint shown when no channel is open |
+| `CenterStack` | middle column: channel, Activity or Search |
+| `ThreadArea` | right column with up to two thread panes |
+| `ThreadPane`, `ThreadHeader` | an open thread and its header |
+| `ThreadTitle` | `#id title` in the thread header |
+| `ThreadStatus` | task status in the thread header; property `status` like `ThreadPreview` |
+| `DoneButton`, `ReturnButton`, `SplitButton`, `ClosePaneButton` | thread header buttons |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewChannelDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
 | `ChannelView` | the open channel: header, feed, composer |
