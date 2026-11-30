@@ -8,6 +8,8 @@ from typing import Literal
 
 Agent = Literal["claude", "agy"]
 Role = Literal["user", "agent", "tool", "notice", "error"]
+TaskStatus = Literal["todo", "working", "needs_review", "done"]
+FeedKind = Literal["order", "note", "summary", "status"]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS channels (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
@@ -21,8 +23,20 @@ CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT
                                      tokens_in INTEGER, tokens_out INTEGER,
                                      created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                                  chat_id INTEGER, title TEXT NOT NULL, agent TEXT, status TEXT NOT NULL,
+                                  note TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                                 kind TEXT NOT NULL, chat_id INTEGER, text_ru TEXT, text_en TEXT,
+                                 created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                                      title TEXT NOT NULL, target TEXT NOT NULL);
 """
 _MESSAGE_FIELDS = {"role", "text_ru", "text_en", "tokens_in", "tokens_out"}
+_TASK_FIELDS = {"title", "agent", "chat_id", "status", "note"}
+_FEED_FIELDS = {"text_ru", "text_en"}
+_TASK_COLS = "id, channel_id, chat_id, title, agent, status, note, updated_at"
+_FEED_COLS = "id, channel_id, kind, chat_id, text_ru, text_en, created_at"
 _CHANNEL_COLS = "id, name, path, archived, brief_ru, brief_en, brief_en_of"
 _CHAT_COLS = "id, channel_id, title, agent, agent_session_id, archived"
 
@@ -58,6 +72,44 @@ class Message:
     tokens_in: int | None
     tokens_out: int | None
     created_at: str
+
+
+@dataclass
+class Task:
+    id: int
+    channel_id: int
+    chat_id: int | None
+    title: str
+    agent: Agent | None
+    status: TaskStatus
+    note: str | None
+    updated_at: str
+
+
+@dataclass
+class FeedItem:
+    id: int
+    channel_id: int
+    kind: FeedKind
+    chat_id: int | None
+    text_ru: str | None
+    text_en: str | None
+    created_at: str
+
+
+@dataclass
+class Bookmark:
+    id: int
+    channel_id: int
+    title: str
+    target: str
+
+
+def _set_clause(fields: dict, allowed: set[str]) -> str:
+    unknown = set(fields) - allowed
+    if unknown:  # names go into SQL text, so only known columns are allowed
+        raise ValueError(f"unknown fields: {sorted(unknown)}")
+    return ", ".join(f"{k} = ?" for k in fields)
 
 
 def _channel(row) -> Channel:
@@ -115,6 +167,8 @@ class Store:
         with self._lock, self._db:
             for (chat_id,) in self._db.execute("SELECT id FROM chats WHERE channel_id = ?", (channel_id,)).fetchall():
                 self._delete_chat_rows(chat_id)
+            for table in ("tasks", "feed", "bookmarks"):
+                self._db.execute(f"DELETE FROM {table} WHERE channel_id = ?", (channel_id,))
             self._db.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
 
     # ------------------------------------------------------------ chats (threads)
@@ -143,7 +197,8 @@ class Store:
             self._delete_chat_rows(chat_id)
 
     def _delete_chat_rows(self, chat_id: int) -> None:  # caller holds the lock and the transaction
-        self._db.execute("DELETE FROM messages WHERE chat_id = ?", (chat_id,))
+        for table in ("messages", "tasks", "feed"):
+            self._db.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
         self._db.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
 
     def reply_count(self, chat_id: int) -> int:
@@ -158,11 +213,8 @@ class Store:
         return self.message(mid)
 
     def update_message(self, message_id: int, **fields) -> None:
-        unknown = set(fields) - _MESSAGE_FIELDS
-        if unknown:  # names go into SQL text, so only known columns are allowed
-            raise ValueError(f"unknown message fields: {sorted(unknown)}")
+        cols = _set_clause(fields, _MESSAGE_FIELDS)
         if fields:
-            cols = ", ".join(f"{k} = ?" for k in fields)
             self._q(f"UPDATE messages SET {cols} WHERE id = ?", (*fields.values(), message_id))
 
     def message(self, message_id: int) -> Message:
@@ -182,3 +234,78 @@ class Store:
     def set_setting(self, key: str, value: str) -> None:
         self._q("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value))
+
+    # ------------------------------------------------------------ tasks
+
+    def add_task(self, channel_id: int, title: str, agent: Agent | None = None, chat_id: int | None = None,
+                 status: TaskStatus = "todo") -> Task:
+        return self.task(self._insert("INSERT INTO tasks (channel_id, chat_id, title, agent, status) "
+                                      "VALUES (?, ?, ?, ?, ?)", (channel_id, chat_id, title, agent, status)))
+
+    def task(self, task_id: int) -> Task:
+        [row] = self._q(f"SELECT {_TASK_COLS} FROM tasks WHERE id = ?", (task_id,))
+        return Task(*row)
+
+    def task_for_chat(self, chat_id: int) -> Task | None:
+        rows = self._q(f"SELECT {_TASK_COLS} FROM tasks WHERE chat_id = ? ORDER BY id LIMIT 1", (chat_id,))
+        return Task(*rows[0]) if rows else None
+
+    def tasks(self, channel_id: int | None = None, status: TaskStatus | None = None) -> list[Task]:
+        """Tasks of live channels; archived channels are left out."""
+        sql = (f"SELECT {_TASK_COLS} FROM tasks WHERE channel_id IN (SELECT id FROM channels WHERE archived = 0)")
+        args = []
+        if channel_id is not None:
+            sql += " AND channel_id = ?"
+            args.append(channel_id)
+        if status is not None:
+            sql += " AND status = ?"
+            args.append(status)
+        return [Task(*r) for r in self._q(sql + " ORDER BY id", args)]
+
+    def update_task(self, task_id: int, **fields) -> None:
+        cols = _set_clause(fields, _TASK_FIELDS)
+        if fields:
+            self._q(f"UPDATE tasks SET {cols}, updated_at = datetime('now') WHERE id = ?", (*fields.values(), task_id))
+
+    def delete_task(self, task_id: int) -> None:
+        self._q("DELETE FROM tasks WHERE id = ?", (task_id,))
+
+    # ------------------------------------------------------------ channel feed
+
+    def add_feed(self, channel_id: int, kind: FeedKind, chat_id: int | None = None, text_ru: str | None = None,
+                 text_en: str | None = None) -> FeedItem:
+        fid = self._insert("INSERT INTO feed (channel_id, kind, chat_id, text_ru, text_en) VALUES (?, ?, ?, ?, ?)",
+                           (channel_id, kind, chat_id, text_ru, text_en))
+        [row] = self._q(f"SELECT {_FEED_COLS} FROM feed WHERE id = ?", (fid,))
+        return FeedItem(*row)
+
+    def update_feed(self, item_id: int, **fields) -> None:
+        cols = _set_clause(fields, _FEED_FIELDS)
+        if fields:
+            self._q(f"UPDATE feed SET {cols} WHERE id = ?", (*fields.values(), item_id))
+
+    def feed(self, channel_id: int) -> list[FeedItem]:
+        rows = self._q(f"SELECT {_FEED_COLS} FROM feed WHERE channel_id = ? ORDER BY id", (channel_id,))
+        return [FeedItem(*r) for r in rows]
+
+    # ------------------------------------------------------------ brief
+
+    def set_brief(self, channel_id: int, brief_ru: str) -> None:
+        """brief_en stays; brief_en_of tells which Russian text it was made from."""
+        self._q("UPDATE channels SET brief_ru = ? WHERE id = ?", (brief_ru, channel_id))
+
+    def set_brief_en(self, channel_id: int, brief_en: str, source_ru: str) -> None:
+        self._q("UPDATE channels SET brief_en = ?, brief_en_of = ? WHERE id = ?", (brief_en, source_ru, channel_id))
+
+    # ------------------------------------------------------------ bookmarks
+
+    def add_bookmark(self, channel_id: int, title: str, target: str) -> Bookmark:
+        return Bookmark(self._insert("INSERT INTO bookmarks (channel_id, title, target) VALUES (?, ?, ?)",
+                                     (channel_id, title, target)), channel_id, title, target)
+
+    def bookmarks(self, channel_id: int) -> list[Bookmark]:
+        return [Bookmark(*r) for r in self._q("SELECT id, channel_id, title, target FROM bookmarks "
+                                              "WHERE channel_id = ? ORDER BY id", (channel_id,))]
+
+    def delete_bookmark(self, bookmark_id: int) -> None:
+        self._q("DELETE FROM bookmarks WHERE id = ?", (bookmark_id,))

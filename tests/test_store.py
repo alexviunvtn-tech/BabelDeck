@@ -165,3 +165,118 @@ def test_reply_count(tmp_path):
     for role in ("user", "agent", "tool", "agent", "notice"):
         s.add_message(t.id, role, text_en="x")
     assert s.reply_count(t.id) == 2
+
+
+# ------------------------------------------------------------ A2: tasks, feed, brief, bookmarks
+
+import pytest
+
+
+def _ch(s, name="a"):
+    return s.add_channel(name, Path(f"E:/{name}"))
+
+
+def test_task_lifecycle_fields(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    t = s.add_task(ch.id, "fix wheel")
+    assert (t.status, t.agent, t.chat_id, t.note) == ("todo", None, None, None)
+    s._q("UPDATE tasks SET updated_at = '2000-01-01 00:00:00' WHERE id = ?", (t.id,))
+    s.update_task(t.id, status="needs_review", note="boom")
+    got = s.task(t.id)
+    assert (got.status, got.note) == ("needs_review", "boom")
+    assert got.updated_at > "2000-01-01 00:00:00"
+
+
+def test_task_for_chat(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    chat = s.add_chat(ch.id, "t", "claude")
+    assert s.task_for_chat(chat.id) is None
+    t = s.add_task(ch.id, "x", agent="claude", chat_id=chat.id, status="working")
+    assert s.task_for_chat(chat.id).id == t.id
+
+
+def test_tasks_filter_by_status_across_channels(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b, arch = _ch(s, "a"), _ch(s, "b"), _ch(s, "c")
+    s.add_task(a.id, "1", status="needs_review")
+    s.add_task(b.id, "2", status="needs_review")
+    s.add_task(b.id, "3", status="done")
+    s.add_task(arch.id, "4", status="needs_review")
+    s.set_channel_archived(arch.id, True)
+    assert [t.title for t in s.tasks(status="needs_review")] == ["1", "2"]
+    assert [t.title for t in s.tasks(b.id)] == ["2", "3"]
+    assert [t.title for t in s.tasks(b.id, "done")] == ["3"]
+
+
+def test_update_task_rejects_unknown_field(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = s.add_task(_ch(s).id, "x")
+    with pytest.raises(ValueError):
+        s.update_task(t.id, channel_id=5)
+    s.delete_task(t.id)
+    assert s.tasks() == []
+
+
+def test_feed_order_and_update(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    chat = s.add_chat(ch.id, "t", "claude")
+    n = s.add_feed(ch.id, "note", text_ru="заметка")
+    o = s.add_feed(ch.id, "order", chat_id=chat.id, text_ru="почини", text_en="fix")
+    s.update_feed(o.id, text_ru="почини!")
+    with pytest.raises(ValueError):
+        s.update_feed(o.id, kind="note")
+    items = s.feed(ch.id)
+    assert [(i.id, i.kind, i.chat_id, i.text_ru) for i in items] == [(n.id, "note", None, "заметка"),
+                                                                     (o.id, "order", chat.id, "почини!")]
+    assert items[0].created_at
+
+
+def test_brief_translation_is_stale_after_edit(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    s.set_brief(ch.id, "цели")
+    s.set_brief_en(ch.id, "goals", "цели")
+    c = s.channel(ch.id)
+    assert (c.brief_ru, c.brief_en, c.brief_en_of) == ("цели", "goals", "цели")
+    s.set_brief(ch.id, "новые цели")
+    c = s.channel(ch.id)
+    assert c.brief_en == "goals" and c.brief_en_of != c.brief_ru
+
+
+def test_delete_chat_removes_task_and_feed(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    t1, t2 = s.add_chat(ch.id, "1", "claude"), s.add_chat(ch.id, "2", "agy")
+    s.add_task(ch.id, "a", "claude", t1.id)
+    s.add_task(ch.id, "b", "agy", t2.id)
+    s.add_feed(ch.id, "order", chat_id=t1.id)
+    s.add_feed(ch.id, "note")
+    s.delete_chat(t1.id)
+    assert [t.title for t in s.tasks()] == ["b"]
+    assert [f.kind for f in s.feed(ch.id)] == ["note"]
+
+
+def test_delete_channel_removes_tasks_feed_bookmarks(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b = _ch(s, "a"), _ch(s, "b")
+    for ch in (a, b):
+        s.add_task(ch.id, "t")
+        s.add_feed(ch.id, "note")
+        s.add_bookmark(ch.id, "docs", "E:/docs")
+    s.delete_channel(a.id)
+    assert [t.channel_id for t in s.tasks()] == [b.id]
+    assert s.feed(a.id) == [] and s.bookmarks(a.id) == []
+    assert len(s.feed(b.id)) == 1 and len(s.bookmarks(b.id)) == 1
+
+
+def test_bookmarks_crud(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    b1 = s.add_bookmark(ch.id, "repo", "https://example.com")
+    b2 = s.add_bookmark(ch.id, "folder", "E:/Game")
+    assert [(b.title, b.target) for b in s.bookmarks(ch.id)] == [("repo", "https://example.com"), ("folder", "E:/Game")]
+    s.delete_bookmark(b1.id)
+    assert [b.id for b in s.bookmarks(ch.id)] == [b2.id]

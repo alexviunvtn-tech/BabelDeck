@@ -156,8 +156,8 @@ FeedKind = Literal["order", "note", "summary", "status"]
 ```
 `delete_channel` / `delete_chat` дополняются удалением связанных задач, ленты и закладок.
 
-- [ ] **Step 1: Тесты:** `test_task_lifecycle_fields` (update_task меняет `status`, `note` и `updated_at`); `test_task_for_chat`; `test_tasks_filter_by_status_across_channels`; `test_update_task_rejects_unknown_field`; `test_feed_order_and_update`; `test_brief_translation_is_stale_after_edit` (после `set_brief` у канала `brief_en_of != brief_ru`); `test_delete_chat_removes_task_and_feed`; `test_bookmarks_crud`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(store): tasks, feed, brief, bookmarks`.
+- [x] **Step 1: Тесты:** `test_task_lifecycle_fields` (update_task меняет `status`, `note` и `updated_at`); `test_task_for_chat`; `test_tasks_filter_by_status_across_channels`; `test_update_task_rejects_unknown_field`; `test_feed_order_and_update`; `test_brief_translation_is_stale_after_edit` (после `set_brief` у канала `brief_en_of != brief_ru`); `test_delete_chat_removes_task_and_feed`; `test_bookmarks_crud`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(store): tasks, feed, brief, bookmarks`.
 
 ### Task A3: Поиск
 
