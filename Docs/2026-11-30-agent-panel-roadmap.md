@@ -465,8 +465,8 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
   - если в настройках `splash = "0"` — заставка не создаётся.
 - Анимационная математика (что именно двигается и как) — на усмотрение строителя, в рамках этих слоёв.
 
-- [ ] **Step 1: Тесты:** `test_ok_checks_finish_and_close` (фейковые проверки → `finished(True)`), `test_fail_keeps_splash_with_continue`, `test_escape_skips`, `test_uses_theme_colors` (подменённый `glow_color` попадает в отрисовку: рендер в `QImage` и проверка, что пиксель цвета свечения присутствует).
-- [ ] **Step 2–4: FAIL → реализовать → PASS.**
+- [x] **Step 1: Тесты:** `test_ok_checks_finish_and_close` (фейковые проверки → `finished(True)`), `test_fail_keeps_splash_with_continue`, `test_escape_skips`, `test_uses_theme_colors` (подменённый `glow_color` попадает в отрисовку: рендер в `QImage` и проверка, что пиксель цвета свечения присутствует).
+- [x] **Step 2–4: FAIL → реализовать → PASS.**
 - [ ] **Step 5: [Windows]** запуск `python -m agent_panel`: заставка плавная (без рывков на GL65), лог показывает реальные версии `claude` и `agy`, при переименованной папке `models` видна строка `[FAIL]` и кнопка `Continue`. Master смотрит и даёт добро на вид.
 - [ ] **Step 6: Commit** `feat: high-tech boot splash`.
 

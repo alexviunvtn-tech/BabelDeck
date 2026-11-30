@@ -164,9 +164,11 @@ class ChatController(QObject):
 def main() -> int:
     from agent_panel.agents.agy import AgySession
     from agent_panel.agents.claude import ClaudeSession
+    from agent_panel.checks import run_checks
     from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
     from agent_panel.translate.engine import CT2Translator, ModelIntegrityError, verify_models
     from agent_panel.ui.main_window import MainWindow
+    from agent_panel.ui.splash import BootSplash
     from agent_panel.ui.theme import apply_theme, load_theme
 
     app = QApplication(sys.argv)
@@ -199,7 +201,13 @@ def main() -> int:
         window.show_chat(chat_id)
 
     window.channel_list.chat_selected.connect(open_chat)
-    window.show()
+    if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):
+        splash = BootSplash(theme)
+        splash.finished.connect(lambda _ok: window.show())
+        splash.show()
+        splash.start(run_checks(DATA_DIR / "panel.db", MODELS_DIR, theme))
+    else:
+        window.show()
     code = app.exec()
     for ctrl in controllers.values():
         ctrl.close()
