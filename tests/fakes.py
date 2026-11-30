@@ -12,7 +12,7 @@ class FakeSession(AgentSession):
     def __init__(self, chat_id, cwd, session_id, script, delay=0.0):
         super().__init__(chat_id, cwd, session_id)
         self.script, self.delay = script, delay
-        self.sent, self.answers, self.stopped = [], [], False
+        self.sent, self.answers, self.stopped, self.closed = [], [], False, False
         self._release = threading.Event()
         self._queue = []
         self._lock = threading.Lock()
@@ -54,6 +54,7 @@ class FakeSession(AgentSession):
         self._release.set()
 
     def close(self):
+        self.closed = True
         self._release.set()
 
 

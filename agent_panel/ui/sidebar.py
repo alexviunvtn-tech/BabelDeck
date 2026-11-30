@@ -124,6 +124,11 @@ class Sidebar(QWidget):
         if channel_id in self._badges:
             self._refresh_badge(channel_id)
 
+    def forget_thread(self, chat_id: int) -> None:
+        channel_id, _status = self._status.pop(chat_id, (None, None))
+        if channel_id in self._badges:
+            self._refresh_badge(channel_id)
+
     def set_activity_count(self, n: int) -> None:
         self.activity_count.setText(str(n))
         self.activity_count.setVisible(n > 0)

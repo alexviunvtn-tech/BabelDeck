@@ -1,6 +1,7 @@
 """One open thread on the right: header (agent, #id title, task status, Done / Return / Split / Close) and the chat."""
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from agent_panel.app import ChatController
 from agent_panel.store import Store
@@ -14,6 +15,7 @@ _STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs re
 class ThreadPane(QWidget):
     split_requested = Signal(int)  # chat_id
     close_requested = Signal(int)  # chat_id
+    thread_action = Signal(int, str)  # chat_id, rename | archive | delete
 
     def __init__(self, controller: ChatController, store: Store, workspace: Workspace, theme: Theme):
         super().__init__()
@@ -44,9 +46,19 @@ class ThreadPane(QWidget):
         row.addWidget(icon)
         row.addWidget(self.title, 1)
         row.addWidget(self.status)
-        for b in (self.done_button, self.return_button, self.split_button, self.close_button):
+        self._menu = QMenu(self)
+        for text, action, icon in (("Rename…", "rename", "chat"), ("Archive", "archive", "archive"),
+                                   ("Delete…", "delete", "delete")):
+            self._menu.addAction(theme.icon(icon), text).triggered.connect(
+                lambda _=False, a=action: self.thread_action.emit(self.chat_id, a))
+        menu_button = QToolButton()
+        menu_button.setObjectName("ThreadMenuButton")
+        menu_button.setText("…")
+        menu_button.setToolTip("Rename, archive or delete this thread")
+        menu_button.setPopupMode(QToolButton.InstantPopup)
+        menu_button.setMenu(self._menu)
+        for b in (self.done_button, self.return_button, self.split_button, menu_button, self.close_button):
             row.addWidget(b)
-        self.header_row = row  # D1 adds the thread menu here
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -62,6 +74,9 @@ class ThreadPane(QWidget):
         b.setIcon(icon)
         b.setToolTip(tip)
         return b
+
+    def menu(self) -> QMenu:
+        return self._menu
 
     def release(self) -> None:
         """Takes the chat widget back out before this pane is deleted: the thread's controller keeps it."""

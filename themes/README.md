@@ -55,6 +55,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ThreadTitle` | `#id title` in the thread header |
 | `ThreadStatus` | task status in the thread header; property `status` like `ThreadPreview` |
 | `DoneButton`, `ReturnButton`, `SplitButton`, `ClosePaneButton` | thread header buttons |
+| `ThreadMenuButton` | `…` menu of a thread: Rename, Archive, Delete |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewChannelDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
 | `ChannelView` | the open channel: header, feed, composer |

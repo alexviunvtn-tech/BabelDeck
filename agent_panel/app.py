@@ -277,6 +277,7 @@ def main() -> int:
     from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
     from agent_panel.translate.engine import CT2Translator, ModelIntegrityError, verify_models
     from agent_panel.ui.main_window import MainWindow
+    from agent_panel.ui.notifier import Notifier
     from agent_panel.ui.splash import BootSplash
     from agent_panel.ui.theme import apply_theme, load_theme
     from agent_panel.workspace import Workspace
@@ -304,6 +305,7 @@ def main() -> int:
     workspace = Workspace(store, worker, theme)
     window = MainWindow(store, theme, workspace)
     window.show_warnings(warnings)
+    window.attach_notifier(Notifier(theme, store, window.is_thread_visible))
 
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):
         splash = BootSplash(theme)

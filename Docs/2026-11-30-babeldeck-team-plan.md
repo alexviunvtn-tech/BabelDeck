@@ -443,12 +443,12 @@ class Workspace(QObject):
   - при закрытии пульта → `workspace.shutdown()`.
 - Поздние события от удалённого треда: `Workspace` отключает сигналы контроллера в `close_thread`. Если что-то всё же пришло для `chat_id`, которого нет в базе, событие игнорируется.
 
-- [ ] **Step 1: Тесты (offscreen, `FakeSession`):**
+- [x] **Step 1: Тесты (offscreen, `FakeSession`):**
   - `test_full_flow_mention_to_done` — канал → `@claude …` → тред открыт, `TurnDone` → задача в review, Activity 1 → `Done` → Activity 0, в ленте `summary` и `status`;
   - `test_delete_thread_while_working` (Review Focus 2) — сессия получила `close()`, событие после удаления не роняет пульт, тред исчез из базы;
   - `test_delete_channel_closes_all_its_sessions`;
   - `test_notification_click_opens_thread`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS** (весь набор зелёный).
+- [x] **Step 2–4: FAIL → реализовать → PASS** (весь набор зелёный).
 - [ ] **Step 5: [Windows] Проверка Master** на реальном пульте:
   1. при запуске старые каналы исчезли, настройки на месте, лежит `panel.db.v1.bak`;
   2. новый канал на проект, бриф по-русски → `Save` → `Translated`;
@@ -460,7 +460,7 @@ class Workspace(QObject):
   8. закладка на папку проекта открывает Проводник;
   9. заставка и заголовок окна — BabelDeck;
   10. архив и удаление треда и канала работают, папка проекта цела.
-- [ ] **Step 6: Commit** `feat: wire BabelDeck v2`.
+- [x] **Step 6: Commit** `feat: wire BabelDeck v2`.
 
 ### Task D2: Документация
 

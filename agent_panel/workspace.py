@@ -98,6 +98,7 @@ class Workspace(QObject):
                               (ctrl.message_translated, self._on_message_translated)):
                 sig.disconnect(slot)
             ctrl.close()
+            ctrl.widget.deleteLater()  # the window took it out of its pane before closing the thread
         if self._waiting.pop(chat_id, None) is not None:
             self.activity_changed.emit()
 
