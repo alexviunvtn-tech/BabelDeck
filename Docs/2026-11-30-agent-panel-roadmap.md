@@ -238,8 +238,8 @@ class Store:
 ```
 Ключи настроек: `preview` (`"1"`/`"0"`, по умолчанию `"1"`), `theme` (`"default"`), `splash` (`"1"`).
 
-- [ ] **Step 1: Тесты:** `test_channel_chat_message_roundtrip`, `test_session_id_persisted`, `test_settings_default_and_set`, `test_cyrillic_and_spaces_in_path` (канал с путём `E:\Проекты\My Game` читается обратно тем же `Path`).
-- [ ] **Step 2: FAIL. Step 3: реализовать** (sqlite3, `check_same_thread=False` + `threading.Lock`, потому что пишут фоновые потоки). **Step 4: PASS. Step 5: Commit** `feat: sqlite store`.
+- [x] **Step 1: Тесты:** `test_channel_chat_message_roundtrip`, `test_session_id_persisted`, `test_settings_default_and_set`, `test_cyrillic_and_spaces_in_path` (канал с путём `E:\Проекты\My Game` читается обратно тем же `Path`).
+- [x] **Step 2: FAIL. Step 3: реализовать** (sqlite3, `check_same_thread=False` + `threading.Lock`, потому что пишут фоновые потоки). **Step 4: PASS. Step 5: Commit** `feat: sqlite store`.
 
 ### Task 1.2: Конвейер перевода
 
