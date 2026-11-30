@@ -46,11 +46,13 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `EmptyHint` | hint shown when no chat is open |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewChannelDialog`, `SettingsDialog` | dialogs |
-| `ChatView` | message feed |
+| `ChatView`, `ChatFeed` | message feed and its inner area |
+| `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |
 | `ToolLine`, `NoticeLine`, `ErrorLine` | tool call line, notice, error |
 | `TokenLabel` | token count under a reply |
 | `ShowOriginalButton` | shows the English original |
 | `Composer`, `SendAsIsButton` | input area, send without translation |
+| `TranslationFailureBar` | "Translation lost protected text" bar in the composer |
 | `PermissionCard`, `AllowOnceButton`, `AllowChatButton`, `DenyButton` | permission request |
 | `BootSplash`, `SplashContinueButton` | boot splash |

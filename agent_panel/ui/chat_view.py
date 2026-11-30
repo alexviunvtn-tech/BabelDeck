@@ -1,0 +1,108 @@
+"""Message feed of one chat. Agent replies are shown in Russian, the English original folds out."""
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
+from agent_panel.store import Message
+
+from .theme import Theme
+
+_LINE_NAMES = {"tool": "ToolLine", "notice": "NoticeLine", "error": "ErrorLine"}
+
+
+def _tokens(m: Message) -> str:
+    total = (m.tokens_in or 0) + (m.tokens_out or 0)
+    return f"{total / 1000:.1f}k tokens" if total >= 1000 else f"{total} tokens"
+
+
+def _text_label(name: str, markdown: bool) -> QLabel:
+    label = QLabel()
+    label.setObjectName(name)
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.MarkdownText if markdown else Qt.PlainText)
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return label
+
+
+class _Bubble(QFrame):
+    """User or agent message: main text, folded original, token count."""
+
+    def __init__(self, m: Message, theme: Theme):
+        super().__init__()
+        self.setObjectName("UserBubble" if m.role == "user" else "AgentBubble")
+        self.text = _text_label("MessageText", markdown=m.role == "agent")
+        self.original = _text_label("OriginalText", markdown=m.role == "agent")
+        self.toggle = QPushButton("Show original")
+        self.toggle.setObjectName("ShowOriginalButton")
+        self.toggle.setIcon(theme.icon("original"))
+        self.toggle.clicked.connect(self._toggle)
+        self.tokens = QLabel()
+        self.tokens.setObjectName("TokenLabel")
+        lay = QVBoxLayout(self)
+        for w in (self.text, self.original, self.toggle, self.tokens):
+            lay.addWidget(w)
+        self.original.hide()  # after parenting: hiding a parentless widget does not stick
+        self.set_message(m)
+
+    def set_message(self, m: Message) -> None:
+        shown = m.text_ru if m.text_ru is not None else m.text_en
+        other = m.text_en
+        self.text.setText(shown or "")
+        self.original.setText(other or "")
+        self.toggle.setVisible(bool(m.text_ru) and bool(other) and other != shown)
+        self.tokens.setText(_tokens(m))
+        self.tokens.setVisible(m.tokens_in is not None or m.tokens_out is not None)
+
+    def _toggle(self) -> None:
+        self.original.setHidden(not self.original.isHidden())
+        self.toggle.setText("Show original" if self.original.isHidden() else "Hide original")
+
+
+class ChatView(QWidget):
+    def __init__(self, theme: Theme):
+        super().__init__()
+        self.setObjectName("ChatView")
+        self._theme = theme
+        self._items: dict[int, QWidget] = {}
+        self._feed = QWidget()
+        self._feed.setObjectName("ChatFeed")
+        self._layout = QVBoxLayout(self._feed)
+        self._layout.addStretch(1)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setWidget(self._feed)
+        self._scroll.verticalScrollBar().rangeChanged.connect(lambda _a, b: self._scroll.verticalScrollBar().setValue(b))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._scroll)
+
+    def show_messages(self, messages: list[Message]) -> None:
+        for w in self._items.values():
+            w.deleteLater()
+        self._items.clear()
+        for m in messages:
+            self.append(m)
+
+    def append(self, m: Message) -> None:
+        if m.role in _LINE_NAMES:
+            w = _text_label(_LINE_NAMES[m.role], markdown=False)
+            w.setText(m.text_ru or m.text_en or "")
+        else:
+            w = _Bubble(m, self._theme)
+        self._items[m.id] = w
+        self.append_widget(w)
+
+    def update_message(self, m: Message) -> None:
+        w = self._items.get(m.id)
+        if isinstance(w, _Bubble):
+            w.set_message(m)
+        elif w is not None:
+            w.setText(m.text_ru or m.text_en or "")
+
+    def append_widget(self, w: QWidget) -> None:
+        self._layout.insertWidget(self._layout.count() - 1, w)  # above the stretch
+
+    def bubble(self, message_id: int) -> QWidget:
+        return self._items[message_id]
+
+    def message_ids(self) -> list[int]:
+        return list(self._items)

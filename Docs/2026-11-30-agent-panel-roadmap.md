@@ -396,8 +396,8 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
     - `Stop` активна, пока у чата `busy`; сигнал `stop_requested()`.
     - Кнопка `Send as is` (objectName `SendAsIsButton`) — отправить текст без перевода: `send_requested(text, text)`.
 
-- [ ] **Step 1: Тесты:** `test_preview_on_shows_english_and_waits`, `test_preview_off_sends_immediately`, `test_english_input_skips_translation`, `test_send_as_is_bypasses_translation`, `test_translation_failure_offers_original`, `test_show_original_toggles`.
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS. Step 5: Commit** `feat: chat view and composer with preview`.
+- [x] **Step 1: Тесты:** `test_preview_on_shows_english_and_waits`, `test_preview_off_sends_immediately`, `test_english_input_skips_translation`, `test_send_as_is_bypasses_translation`, `test_translation_failure_offers_original`, `test_show_original_toggles`.
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS. Step 5: Commit** `feat: chat view and composer with preview`.
 
 ### Task 2.4: Карточка разрешения
 

@@ -1,0 +1,65 @@
+from PySide6.QtWidgets import QLabel, QPushButton
+
+from agent_panel.store import Message
+from agent_panel.ui.chat_view import ChatView
+from agent_panel.ui.theme import load_theme
+
+
+def msg(id, role, ru=None, en=None, tin=None, tout=None):
+    return Message(id, 1, role, ru, en, tin, tout, "2026-11-30 12:00:00")
+
+
+def view(qtbot):
+    v = ChatView(load_theme("default"))
+    qtbot.addWidget(v)
+    return v
+
+
+def test_show_original_toggles(qtbot):
+    v = view(qtbot)
+    v.append(msg(1, "agent", ru="Я нашёл причину", en="I found the cause"))
+    bubble = v.bubble(1)
+    original = bubble.findChild(QLabel, "OriginalText")
+    assert not original.isVisibleTo(bubble)
+    bubble.findChild(QPushButton, "ShowOriginalButton").click()
+    assert original.isVisibleTo(bubble) and "I found the cause" in original.text()
+    bubble.findChild(QPushButton, "ShowOriginalButton").click()
+    assert not original.isVisibleTo(bubble)
+
+
+def test_roles_get_object_names(qtbot):
+    v = view(qtbot)
+    v.show_messages([msg(1, "user", ru="почини", en="fix"), msg(2, "agent", ru="готово", en="done"),
+                     msg(3, "tool", en="Bash: git status"), msg(4, "notice", en="Stopped."),
+                     msg(5, "error", en="agy exited with code 3")])
+    assert [v.bubble(i).objectName() for i in range(1, 6)] == ["UserBubble", "AgentBubble", "ToolLine", "NoticeLine",
+                                                               "ErrorLine"]
+
+
+def test_agent_text_waits_for_translation_then_updates(qtbot):
+    v = view(qtbot)
+    v.append(msg(1, "agent", en="I fixed it."))
+    assert "I fixed it." in v.bubble(1).findChild(QLabel, "MessageText").text()
+    v.update_message(msg(1, "agent", ru="Я исправил.", en="I fixed it.", tin=1100, tout=200))
+    assert "Я исправил." in v.bubble(1).findChild(QLabel, "MessageText").text()
+    assert v.bubble(1).findChild(QLabel, "TokenLabel").text() == "1.3k tokens"
+
+
+def test_no_token_label_without_tokens(qtbot):
+    v = view(qtbot)
+    v.append(msg(1, "agent", ru="а", en="a"))
+    assert not v.bubble(1).findChild(QLabel, "TokenLabel").isVisibleTo(v.bubble(1))
+
+
+def test_show_messages_replaces_feed(qtbot):
+    v = view(qtbot)
+    v.append(msg(1, "user", ru="а", en="a"))
+    v.show_messages([msg(2, "user", ru="б", en="b")])
+    assert v.message_ids() == [2]
+
+
+def test_extra_widget_goes_into_feed(qtbot):
+    v = view(qtbot)
+    extra = QLabel("card")
+    v.append_widget(extra)
+    assert extra.parent() is not None and extra.isVisibleTo(v)
