@@ -143,3 +143,15 @@ def test_tasks_button_opens_panel_and_threads(env, qtbot):
     panel.ask_title = lambda: "новая"
     panel.add_button.click()
     assert view.header.tasks_button.text() == "Tasks (2)"  # the channel header follows the panel
+
+
+def test_activity_in_center_and_counter(env, qtbot):
+    from agent_panel.ui.activity_view import ActivityView
+    w, store, ws, ch, (a, b, c) = env
+    store.add_task(ch.id, "x", "claude", b.id, "needs_review")
+    ws.activity_changed.emit()
+    assert w.sidebar.activity_count.text() == "1"
+    w.sidebar.activity_button.click()
+    assert isinstance(w.center.currentWidget(), ActivityView)
+    w.center.currentWidget().thread_requested.emit(b.id)
+    assert w.pane_ids() == [b.id]

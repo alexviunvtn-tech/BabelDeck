@@ -73,6 +73,10 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `BookmarksBar` | bookmarks under the channel header |
 | `BookmarkButton`, `AddBookmarkButton` | a bookmark, the `+` button |
 | `BookmarkDialog` | Add bookmark dialog |
+| `ActivityView`, `ActivityTitle` | Activity page and its title |
+| `ActivityGroup` | "Needs permission" / "Needs review" headings |
+| `ActivityRow` | one item; property `kind` = `permission` / `review` |
+| `ActivityEmpty` | "Nothing needs you right now." |
 | `ChatView`, `ChatFeed` | message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |

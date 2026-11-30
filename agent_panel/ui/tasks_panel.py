@@ -7,6 +7,7 @@ from agent_panel.orders import AGENT_LABELS
 from agent_panel.store import Store, Task
 from agent_panel.workspace import Workspace
 
+from .activity_view import local_time
 from .theme import Theme
 
 STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs review", "done": "done"}
@@ -85,7 +86,7 @@ class TasksPanel(QDialog):
         for row, t in enumerate(self._tasks):
             status = QTableWidgetItem(self._theme.icon(_STATUS_ICON[t.status]), STATUS_TEXT[t.status])
             cells = (status, QTableWidgetItem(t.title), QTableWidgetItem(AGENT_LABELS.get(t.agent, "")),
-                     QTableWidgetItem(t.updated_at))
+                     QTableWidgetItem(local_time(t.updated_at)))
             for col, cell in enumerate(cells):
                 cell.setData(Qt.UserRole, t.id)
                 self.table.setItem(row, col, cell)

@@ -391,8 +391,8 @@ class Workspace(QObject):
 - Consumes: `Workspace.activity()`, `activity_changed`.
 - Produces: `ActivityView(QWidget)` (objectName `ActivityView`): список `ActivityRow` по группам `Needs permission`, `Needs review` (в каждой строке канал, тред, заголовок задачи, время), клик → `thread_requested(chat_id)`. Пустое состояние `ActivityEmpty`: `Nothing needs you right now.` Счётчик в сайдбаре = число строк.
 
-- [ ] **Step 1: Тесты:** `test_rows_grouped`; `test_click_requests_thread`; `test_updates_on_activity_changed`; `test_empty_state`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): activity view`.
+- [x] **Step 1: Тесты:** `test_rows_grouped`; `test_click_requests_thread`; `test_updates_on_activity_changed`; `test_empty_state`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): activity view`.
 
 ### Task C8: Поиск
 

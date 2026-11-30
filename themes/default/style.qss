@@ -76,6 +76,13 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #BookmarkButton:hover { text-decoration: underline; }
 #AddBookmarkButton { background: transparent; border: 1px dashed {{colors.border}}; padding: 0 8px; }
 
+/* ---- activity ---- */
+#ActivityTitle { font-weight: bold; font-size: {{fonts.size}}pt; padding: 6px 0; }
+#ActivityGroup { color: {{colors.text_dim}}; font-weight: bold; padding-top: 8px; }
+#ActivityRow { text-align: left; }
+#ActivityRow[kind="permission"] { border-color: {{colors.warn}}; }
+#ActivityEmpty { color: {{colors.text_dim}}; padding: 12px; }
+
 /* ---- brief ---- */
 #BriefStatus { color: {{colors.text_dim}}; }
 #BriefStatus[state="translated"] { color: {{colors.ok}}; }

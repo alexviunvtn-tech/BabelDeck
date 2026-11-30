@@ -7,6 +7,7 @@ from agent_panel.paths import THEMES_DIR
 from agent_panel.store import Store
 from agent_panel.workspace import Workspace
 
+from .activity_view import ActivityView
 from .brief_editor import BriefEditor
 from .channel_view import ChannelView
 from .dialogs import NewChannelDialog, SettingsDialog
@@ -37,6 +38,9 @@ class MainWindow(QMainWindow):
         self.empty_hint = QLabel("Select a channel or create one.")
         self.empty_hint.setObjectName("EmptyHint")
         self.center.addWidget(self.empty_hint)
+        self.activity_view = ActivityView(store, workspace, theme)
+        self.activity_view.thread_requested.connect(self.open_thread)
+        self.center.addWidget(self.activity_view)
         self.thread_area = QSplitter()
         self.thread_area.setObjectName("ThreadArea")
         self.thread_area.hide()
@@ -61,12 +65,17 @@ class MainWindow(QMainWindow):
 
         self.sidebar.new_channel_requested.connect(self.new_channel)
         self.sidebar.channel_selected.connect(self.show_channel)
+        self.sidebar.activity_selected.connect(lambda: self.center.setCurrentWidget(self.activity_view))
+        workspace.activity_changed.connect(self._update_activity_count)
         workspace.thread_opened.connect(self.open_thread)
         workspace.thread_status.connect(self.sidebar.set_thread_status)
         self.sidebar.reload(store)
         self.show_warnings(theme.warnings)
 
     # ------------------------------------------------------------ channels
+
+    def _update_activity_count(self) -> None:
+        self.sidebar.set_activity_count(self.activity_view.count())
 
     def show_channel(self, channel_id: int) -> None:
         if channel_id not in self._channel_views:
