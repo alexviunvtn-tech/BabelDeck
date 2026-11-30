@@ -80,3 +80,9 @@ def test_build_prompt_sections():
 def test_build_prompt_plain_body():
     assert build_prompt("Fix the wheel", None, []) == "Fix the wheel"
     assert build_prompt("Fix the wheel", "", []) == "Fix the wheel"
+
+
+def test_order_without_text_raises():
+    for text in ("@claude", "  @claude,  ", "@agy\n"):
+        with pytest.raises(OrderError, match=r"^Write the order after @(claude|agy)\.$"):
+            parse_order(text)

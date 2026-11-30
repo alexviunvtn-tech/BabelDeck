@@ -87,6 +87,11 @@ class ChatController(QObject):
             self._session.event.disconnect(self._on_event)
             self._session.close()
 
+    @property
+    def busy(self) -> bool:
+        """The agent still has work from this thread: a running or queued turn, or an order waiting for the brief."""
+        return bool(self._waiting_brief) or (self._session is not None and self._session.busy)
+
     def validate(self, text_ru: str) -> str | None:
         """A hint that blocks sending from this thread's composer, or None."""
         try:

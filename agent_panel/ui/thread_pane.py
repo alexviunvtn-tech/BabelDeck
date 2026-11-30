@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
                                QVBoxLayout, QWidget)
 
 from agent_panel.app import ChatController
+from agent_panel.orders import OrderError
 from agent_panel.store import Store
 from agent_panel.workspace import Workspace
 
@@ -109,4 +110,8 @@ class ThreadPane(QWidget):
         task = self._store.task_for_chat(self.chat_id)
         comment = self.ask_comment() if task is not None else None
         if comment:
-            self._ws.return_with_comment(task.id, comment)
+            try:
+                self._ws.return_with_comment(task.id, comment)
+            except OrderError as e:  # shown where the thread's own hints appear
+                self.controller.composer.hint_label.setText(str(e))
+                self.controller.composer.hint_label.show()

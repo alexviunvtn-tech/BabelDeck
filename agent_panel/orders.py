@@ -30,7 +30,9 @@ def parse_order(text: str) -> Order:
         name = first[1:].rstrip(",:;.!?").lower()
         if name not in AGENT_ALIASES:
             raise OrderError(f"Unknown agent @{name}. Use @claude or @agy.")
-        agent, text = AGENT_ALIASES[name], (rest[0] if rest else "")
+        agent, text = AGENT_ALIASES[name], (rest[0].strip() if rest else "")
+        if not text:
+            raise OrderError(f"Write the order after @{name}.")
     refs = dict.fromkeys(int(n) for n in _REF.findall(_CODE.sub(" ", text)))  # keeps order, drops repeats
     return Order(agent, tuple(refs), text)
 

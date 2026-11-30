@@ -101,3 +101,16 @@ def test_split_and_close_buttons(env, qtbot):
     with qtbot.waitSignal(p.close_requested, timeout=1000) as sig:
         btn(p, "ClosePaneButton").click()
     assert sig.args == [chat.id]
+
+
+def test_return_with_missing_ref_shows_hint(env, qtbot):
+    store, ws, ch, pane, sessions, _ = env
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [chat] = store.chats(ch.id)
+    p = pane(chat.id)
+    qtbot.waitUntil(lambda: btn(p, "ReturnButton").isEnabled(), timeout=3000)
+    p.ask_comment = lambda: "как в #999"
+    btn(p, "ReturnButton").click()
+    hint = ws.controller(chat.id).composer.hint_label
+    assert hint.text() == "Thread #999 not found" and not hint.isHidden()
+    assert store.task_for_chat(chat.id).status == "needs_review"

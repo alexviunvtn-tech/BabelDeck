@@ -1,9 +1,9 @@
 """Tasks of a channel: todo → working → needs_review → done. Done and Return are Master's only."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QInputDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from agent_panel.orders import AGENT_LABELS
+from agent_panel.orders import AGENT_LABELS, OrderError
 from agent_panel.store import Store, Task
 from agent_panel.workspace import Workspace
 
@@ -50,6 +50,9 @@ class TasksPanel(QDialog):
         self.done_button = self._button("Done", "done", self._done)
         self.return_button = self._button("Return…", "return", self._return)
         self.delete_button = self._button("Delete", "delete", self._delete)
+        self.hint = QLabel()
+        self.hint.setObjectName("TasksHint")
+        self.hint.hide()
 
         top = QHBoxLayout()
         top.addWidget(self.filter)
@@ -63,6 +66,7 @@ class TasksPanel(QDialog):
         lay = QVBoxLayout(self)
         lay.addLayout(top)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.hint)
         lay.addLayout(buttons)
         self.resize(760, 420)
 
@@ -158,7 +162,12 @@ class TasksPanel(QDialog):
         t = self._selected()
         comment = self.ask_comment() if t else None
         if comment:
-            self._ws.return_with_comment(t.id, comment)
+            try:
+                self._ws.return_with_comment(t.id, comment)
+                self.hint.hide()
+            except OrderError as e:
+                self.hint.setText(str(e))
+                self.hint.show()
 
     def _delete(self) -> None:
         t = self._selected()

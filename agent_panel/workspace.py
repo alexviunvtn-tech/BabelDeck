@@ -6,7 +6,7 @@ from typing import Callable, Literal
 from PySide6.QtCore import QObject, Signal
 
 from agent_panel.app import ChatController, SessionFactory, session_factory as default_session_factory
-from agent_panel.orders import check_refs, parse_order, strip_mention
+from agent_panel.orders import OrderError, check_refs, parse_order, strip_mention
 from agent_panel.store import Agent, Chat, Store
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.theme import Theme
@@ -91,6 +91,8 @@ class Workspace(QObject):
     def close_thread(self, chat_id: int) -> None:
         ctrl = self._controllers.pop(chat_id, None)
         if ctrl is not None:
+            if ctrl.busy:  # the turn is cut off: the task must not stay "working" forever
+                self._set_task(chat_id, status="needs_review", note="Stopped before the agent finished.")
             for sig, slot in ((ctrl.order_sent, self._on_order_sent), (ctrl.status_changed, self._on_status_changed),
                               (ctrl.turn_finished, self._on_turn_finished),
                               (ctrl.turn_failed, self._on_turn_failed),
@@ -126,22 +128,30 @@ class Workspace(QObject):
                              text_en=f"✓ Done: {task.title}")
         self.activity_changed.emit()
 
-    def return_task(self, task_id: int, comment_en: str, comment_ru: str) -> None:
+    def return_task(self, task_id: int, comment_en: str, comment_ru: str, refs: tuple[int, ...] = ()) -> None:
         task = self._store.task(task_id)
         self._store.update_task(task_id, status="working", note=None)
         self._store.add_feed(task.channel_id, "status", task.chat_id, text_ru=f"↩ Returned: {task.title}",
                              text_en=f"↩ Returned: {task.title}")
-        self.controller(task.chat_id).send_order(comment_en, comment_ru, ())
+        self.controller(task.chat_id).send_order(comment_en, comment_ru, refs)
         self.activity_changed.emit()
 
     def return_with_comment(self, task_id: int, comment_ru: str) -> None:
-        """Return from the UI: the Russian comment is translated first (sent in Russian if that fails)."""
+        """Return from the UI: checked like a message in the thread ('#N' refs, no other agent), then translated
+        (sent in Russian if that fails). Raises OrderError with a hint for the UI."""
         task = self._store.task(task_id)
-        self.translate(comment_ru, lambda en: self._return_if_alive(task.id, task.chat_id, en or comment_ru, comment_ru))
+        hint = self.controller(task.chat_id).validate(comment_ru)
+        if hint:
+            raise OrderError(hint)
+        order = parse_order(comment_ru)
+        self.translate(comment_ru, lambda en: self._return_if_alive(
+            task.id, task.chat_id, strip_mention(en) if en and order.agent else en or order.body, order.body,
+            order.refs))
 
-    def _return_if_alive(self, task_id: int, chat_id: int, comment_en: str, comment_ru: str) -> None:
+    def _return_if_alive(self, task_id: int, chat_id: int, comment_en: str, comment_ru: str,
+                         refs: tuple[int, ...]) -> None:
         if self._store.chat_exists(chat_id):  # deleted while the comment was being translated
-            self.return_task(task_id, comment_en, comment_ru)
+            self.return_task(task_id, comment_en, comment_ru, refs)
 
     def assign(self, task_id: int, agent: Agent) -> int:
         """A todo task gets a new thread; its title is the order, sent in English once translated."""
@@ -236,7 +246,7 @@ class Workspace(QObject):
             self.activity_changed.emit()
 
     def _on_turn_finished(self, chat_id: int, reply_id: int | None) -> None:
-        self._set_task(chat_id, status="needs_review")
+        queued = self._controllers[chat_id].busy  # more of Master's messages are still being worked on
         if reply_id is not None:
             m = self._store.message(reply_id)
             item = self._store.add_feed(self._store.chat(chat_id).channel_id, "summary", chat_id,
@@ -244,10 +254,17 @@ class Workspace(QObject):
                                         text_en=(m.text_en or "")[:SUMMARY_CHARS])
             if not m.text_ru:
                 self._summaries[reply_id] = item.id
-        self.notify.emit(f"Ready for review — #{chat_id} {self._title(chat_id)}", self._channel_name(chat_id), chat_id)
+        if not queued:
+            self._set_task(chat_id, status="needs_review")
+            self.notify.emit(f"Ready for review — #{chat_id} {self._title(chat_id)}", self._channel_name(chat_id),
+                             chat_id)
         self.activity_changed.emit()
 
     def _on_turn_failed(self, chat_id: int, message: str) -> None:
+        if self._controllers[chat_id].busy:
+            self._set_task(chat_id, note=message)  # queued messages still run; review comes after them
+            self.activity_changed.emit()
+            return
         self._set_task(chat_id, status="needs_review", note=message)
         self.notify.emit(f"Agent failed — #{chat_id} {self._title(chat_id)}", message, chat_id)
         self.activity_changed.emit()

@@ -349,3 +349,50 @@ def test_brief_wait_gives_up_after_timeout(benv, qtbot, monkeypatch):
     assert any(m.text_en == "Brief sent in Russian: translation unavailable." for m in store.messages(chat.id))
     qtbot.wait(600)  # the late translation does not send the order a second time
     assert len(sessions[0].sent) == 1
+
+
+# ------------------------------------------------------------ final review fixes
+
+
+def test_queued_turn_does_not_reach_review_early(env, qtbot):
+    ws, store, sessions, scripts, notes, delay = env
+    delay["value"] = 0.1
+    ch = channel(store)
+    at_notify = []
+    ws.notify.connect(lambda title, body, cid: at_notify.append(
+        (title, sum(f.kind == "summary" for f in store.feed(ch.id)), store.task_for_chat(cid).status)))
+    ws.post(ch.id, "@claude one", "@claude раз")
+    [chat] = store.chats(ch.id)
+    ws.controller(chat.id).send_order("two", "два", ())  # queued while the first turn runs
+    qtbot.waitUntil(lambda: sum(f.kind == "summary" for f in store.feed(ch.id)) == 2, timeout=3000)
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    assert [(n, s) for t, n, s in at_notify if t.startswith("Ready")] == [(2, "needs_review")]
+
+
+def test_return_with_refs_and_missing_ref(env, qtbot):
+    from agent_panel.orders import OrderError
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    old = store.add_chat(ch.id, "old", "agy")
+    store.add_message(old.id, "agent", text_en="Axle is in Car.cpp")
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    chat = store.chats(ch.id)[-1]
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    task = store.task_for_chat(chat.id)
+    with pytest.raises(OrderError, match="Thread #999 not found"):
+        ws.return_with_comment(task.id, "сделай как в #999")
+    assert task_status(store, chat.id) == "needs_review" and len(sessions[0].sent) == 1
+    ws.return_with_comment(task.id, f"сделай как в #{old.id}")
+    qtbot.waitUntil(lambda: len(sessions[0].sent) == 2, timeout=3000)
+    assert f"Context from thread #{old.id} (Antigravity):\nAxle is in Car.cpp" in sessions[0].sent[1]
+
+
+def test_archiving_a_working_thread_does_not_leave_task_working(env, qtbot):
+    ws, store, sessions, scripts, *_ = env
+    scripts["claude"] = ["WAIT"]
+    ch = channel(store)
+    ws.post(ch.id, "@claude go", "@claude иди")
+    [chat] = store.chats(ch.id)
+    ws.close_thread(chat.id)  # archive and app shutdown both close the thread mid-turn
+    t = store.task_for_chat(chat.id)
+    assert (t.status, t.note) == ("needs_review", "Stopped before the agent finished.")
