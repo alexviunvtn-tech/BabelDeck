@@ -207,7 +207,7 @@ Task:
 ```
 Пустые разделы не выводятся. Без брифа и ссылок возвращается `body_en` как есть.
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_mention_first_word` (`@claude почини` → agent `claude`, body `почини`);
   - `test_antigravity_alias`;
   - `test_mention_not_first_is_note` (`письмо a@claude.ai` → agent `None`);
@@ -215,7 +215,7 @@ Task:
   - `test_refs_found_outside_code` (`#12` да, `` `#12` `` и `` ```#12``` `` нет, `C#` нет);
   - `test_check_refs_missing_and_foreign_channel` (Review Focus 4);
   - `test_build_prompt_sections` (точный текст) и `test_build_prompt_plain_body`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: order parsing and prompt assembly`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: order parsing and prompt assembly`.
 
 ### Task B2: Workspace и контроллер треда
 
