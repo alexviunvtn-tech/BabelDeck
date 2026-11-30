@@ -1,0 +1,38 @@
+{
+  "prompt": "Create a file named probe_written.txt containing the text hi.",
+  "resume": null,
+  "session_id": "1a1a8c97-6938-40e0-98bb-95fc79051176",
+  "permission_calls": [
+    {
+      "tool": "Write",
+      "input": {
+        "file_path": "E:\\Slack\\.probe\\probe_written.txt",
+        "content": "hi"
+      },
+      "context": {
+        "_type": "ToolPermissionContext",
+        "signal": null,
+        "suggestions": [
+          {
+            "_type": "PermissionUpdate",
+            "type": "setMode",
+            "rules": null,
+            "behavior": null,
+            "mode": "acceptEdits",
+            "directories": null,
+            "destination": "session"
+          }
+        ],
+        "tool_use_id": "toolu_01UvHxQVEBK2wU7Sa2tcFLQA",
+        "agent_id": null,
+        "blocked_path": null,
+        "decision_reason": null,
+        "title": null,
+        "display_name": "Write",
+        "description": "probe_written.txt"
+      }
+    }
+  ],
+  "error": null,
+  "seconds": 10.43
+}

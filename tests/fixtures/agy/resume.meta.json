@@ -1,0 +1,25 @@
+{
+  "cmd": [
+    "-p=",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--conversation",
+    "6e1226bc-09f2-4c19-8b14-80665977020f"
+  ],
+  "input_format_index": 0,
+  "input_example": {
+    "event": "user",
+    "message": {
+      "role": "user",
+      "content": "What exact word did you reply with last time?"
+    }
+  },
+  "exit_code": 0,
+  "seconds": 44.39,
+  "stop": null,
+  "stopped_after_s": null,
+  "got_result_line": true,
+  "lines": 5
+}

@@ -1,0 +1,23 @@
+{
+  "cmd": [
+    "-p=",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json"
+  ],
+  "input_format_index": 0,
+  "input_example": {
+    "event": "user",
+    "message": {
+      "role": "user",
+      "content": "List the files in the current folder. Use a tool, do not guess."
+    }
+  },
+  "exit_code": 0,
+  "seconds": 44.07,
+  "stop": null,
+  "stopped_after_s": null,
+  "got_result_line": true,
+  "lines": 6
+}

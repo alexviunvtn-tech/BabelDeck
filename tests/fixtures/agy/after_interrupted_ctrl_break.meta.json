@@ -1,0 +1,25 @@
+{
+  "cmd": [
+    "-p=",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--conversation",
+    "c3e4876a-e672-4636-b169-41bbdcba4b91"
+  ],
+  "input_format_index": 0,
+  "input_example": {
+    "event": "user",
+    "message": {
+      "role": "user",
+      "content": "What was the last number you wrote?"
+    }
+  },
+  "exit_code": 0,
+  "seconds": 46.64,
+  "stop": null,
+  "stopped_after_s": null,
+  "got_result_line": true,
+  "lines": 15
+}

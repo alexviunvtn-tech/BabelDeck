@@ -21,12 +21,11 @@ ROOT = Path(__file__).resolve().parent.parent
 PROBE = ROOT / ".probe"
 FIX = ROOT / "tests" / "fixtures"
 
-# Unknown before the probe: the exact NDJSON user message agy expects. Tried in order; the first that yields a
+# agy 1.5.20 wants {"event": "user", "message": {...}} (found by trial). Tried in order; the first that yields a
 # result line wins and is written into the .meta.json files.
 AGY_INPUTS = [
-    lambda t: {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t}]}},
-    lambda t: {"type": "user", "message": {"role": "user", "content": t}},
-    lambda t: {"type": "user", "text": t},
+    lambda t: {"event": "user", "message": {"role": "user", "content": t}},
+    lambda t: {"event": "user", "message": {"role": "user", "content": [{"type": "text", "text": t}]}},
 ]
 
 
@@ -47,7 +46,7 @@ def agy_run(name: str, prompt: str, conversation: str | None = None, stop: str |
     out_dir.mkdir(parents=True, exist_ok=True)
     formats = [input_fmt] if input_fmt is not None else range(len(AGY_INPUTS))
     for fmt in formats:
-        cmd = [find_agy(), "-p", "--input-format", "stream-json", "--output-format", "stream-json"]
+        cmd = [find_agy(), "-p=", "--input-format", "stream-json", "--output-format", "stream-json"]
         if conversation:
             cmd += ["--conversation", conversation]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0

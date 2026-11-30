@@ -137,7 +137,7 @@ def test_verify_missing_manifest(tmp_path):
 (`make_models` — хелпер в тесте: пишет файл и правильный manifest.)
 
 - [x] **Step 2: FAIL. Step 3: реализовать `verify_models` (hashlib.sha256, чтение кусками по 1 МБ). Step 4: PASS.**
-- [ ] **Step 5: [Windows]** в отдельном venv `tools\.venv-convert` (`pip install ctranslate2 transformers torch sentencepiece`) выполнить `python tools/convert_models.py`. Ожидается: появились `models\opus-mt-*`, `manifest.json`, и `python -c "from agent_panel.translate.engine import verify_models; from agent_panel.paths import MODELS_DIR; verify_models(MODELS_DIR)"` молчит.
+- [x] **Step 5: [Windows]** в отдельном venv `tools\.venv-convert` (`pip install ctranslate2 transformers torch sentencepiece`) выполнить `python tools/convert_models.py`. Ожидается: появились `models\opus-mt-*`, `manifest.json`, и `python -c "from agent_panel.translate.engine import verify_models; from agent_panel.paths import MODELS_DIR; verify_models(MODELS_DIR)"` молчит.
 - [x] **Step 6: Commit** `feat: model conversion and integrity check`.
 
 ### Task 0.3: Маскировка кода и разметки
@@ -189,7 +189,7 @@ def test_lost_placeholder_raises():
 
 - [x] **Step 1: Тест контракта** (`test_fake_translator_contract`: FakeTranslator оставляет метки нетронутыми и меняет текст) — PASS сразу после добавления Protocol и FakeTranslator.
 - [x] **Step 2: Реализовать `CT2Translator`** и `tools/eval_translation.py`: для каждой строки из `messages_ru.txt` (ru→en) и `replies_en.txt` (en→ru) печатает в `Docs/translation-eval.md` таблицу: оригинал | перевод | метки целы (да/нет) | время, мс. Скрипт прогоняет 2–3 кандидата `PLACEHOLDER_FORMAT` и отмечает, какой формат модель сохраняет лучше.
-- [ ] **Step 3: [Windows] Master** кладёт в `messages_ru.txt` 20–30 своих реальных сообщений агентам (UE, AngelScript, Blender, dcc-mcp), в `replies_en.txt` — 20–30 абзацев реальных ответов Claude. Запускает `python tools/eval_translation.py`.
+- [x] **Step 3: [Windows] Master** кладёт в `messages_ru.txt` 20–30 своих реальных сообщений агентам (UE, AngelScript, Blender, dcc-mcp), в `replies_en.txt` — 20–30 абзацев реальных ответов Claude. Запускает `python tools/eval_translation.py`.
 - [ ] **Step 4: ВОРОТА — Master читает `Docs/translation-eval.md`** и решает: (а) opus-mt годится → фиксируем лучший `PLACEHOLDER_FORMAT` в `protect.py` и идём дальше; (б) не годится → отдельная задача: второй движок внутри процесса (NLLB в CTranslate2 или LLM через llama-cpp, спек 5.2), тот же контракт `Translator`, повтор Task 0.4.
 - [ ] **Step 5: Commit** `feat: CT2 translator and eval report`.
 
@@ -201,10 +201,10 @@ def test_lost_placeholder_raises():
 **Interfaces:**
 - Produces: фикстуры — сырые строки stream-json, по одной на событие, для сценариев: `simple_reply`, `resume`, `tool_call`, `permission_soft_deny` (agy), `permission_request` (claude, через SDK — запись сообщений SDK в JSON), `interrupted` (остановка посреди хода), `not_logged_in` (если воспроизводимо).
 
-- [ ] **Step 1: [Windows]** `python tools/probe_agents.py agy` и `... claude` в тестовой папке `E:\Slack\.probe` (gitignore). Скрипт запускает сценарии и сохраняет фикстуры.
-- [ ] **Step 2:** В `Docs/agent-probe-notes.md` записать фактические ответы: точные имена событий и полей (`conversation_id`, где текст ответа, где расход токенов); как выглядит soft-deny в stderr; чем останавливается ход `agy` (закрытие stdin / Ctrl+C / kill) и что после этого с `--conversation`; видна ли сессия `agy` в окне Antigravity IDE; работает ли SDK по подписке без API-ключа.
-- [ ] **Step 3:** Если факты расходятся со спеком 5.1, поправить спек и Interfaces в Task 1.4/1.5 **до** их начала.
-- [ ] **Step 4: Commit** `test: record real agent event fixtures`.
+- [x] **Step 1: [Windows]** `python tools/probe_agents.py agy` и `... claude` в тестовой папке `E:\Slack\.probe` (gitignore). Скрипт запускает сценарии и сохраняет фикстуры.
+- [x] **Step 2:** В `Docs/agent-probe-notes.md` записать фактические ответы: точные имена событий и полей (`conversation_id`, где текст ответа, где расход токенов); как выглядит soft-deny в stderr; чем останавливается ход `agy` (закрытие stdin / Ctrl+C / kill) и что после этого с `--conversation`; видна ли сессия `agy` в окне Antigravity IDE; работает ли SDK по подписке без API-ключа.
+- [x] **Step 3:** Если факты расходятся со спеком 5.1, поправить спек и Interfaces в Task 1.4/1.5 **до** их начала.
+- [x] **Step 4: Commit** `test: record real agent event fixtures`.
 
 ---
 
@@ -250,7 +250,7 @@ class Store:
 - Consumes: `Translator`, `mask`, `unmask`, `PlaceholderError`.
 - Produces:
   - `needs_translation(text: str, src: str) -> bool` — для `src="ru"`: в тексте есть кириллица; для `src="en"`: в тексте (после маски) есть латинские слова.
-  - `translate_text(tr: Translator, text: str, src: str, dst: str) -> str` — маска → построчно и по сегментам ≤ 400 символов (граница по предложению) → перевод → сборка с исходными переводами строк → `unmask`. При `PlaceholderError` пробрасывает исключение.
+  - `translate_text(tr: Translator, text: str, src: str, dst: str) -> str` — маска → построчно и по предложениям, каждое предложение — отдельный вызов `translate` (если предложение длиннее 400 символов — режется дальше; opus-mt выбрасывает предложения, если дать ему несколько сразу, см. `Docs/translation-eval.md`) → перевод → сборка с исходными переводами строк → `unmask`. При `PlaceholderError` пробрасывает исключение.
 
 - [ ] **Step 1: Тесты** (с `FakeTranslator`):
 
@@ -301,7 +301,7 @@ class AgentSession(QObject):
     def close(self) -> None
     busy: bool                                 # свойство: идёт ли ход
 ```
-- `ClaudeSession(AgentSession)`: свой поток с asyncio-циклом и `ClaudeSDKClient`. Опции: `cwd`, `resume=session_id`, `append_system_prompt` = `"Always respond in English. Ask questions in plain text."`, `disallowed_tools=["AskUserQuestion","ExitPlanMode"]`, `permission_mode` не задаётся (ручной), `can_use_tool` = callback, который эмитит `PermissionAsked` и ждёт `answer_permission`. Решение `"chat"` кладёт имя инструмента в `self._allowed_in_chat: set[str]` (только в памяти). Точные имена опций сверить с установленной версией SDK.
+- `ClaudeSession(AgentSession)`: свой поток с asyncio-циклом и `ClaudeSDKClient`. Опции: `cwd`, `resume=session_id`, `system_prompt={"type": "preset", "preset": "claude_code", "append": "Always respond in English. Ask questions in plain text."}` (в SDK 0.2.189 нет `append_system_prompt`), `disallowed_tools=["AskUserQuestion","ExitPlanMode"]`, `permission_mode` не задаётся (ручной), `can_use_tool` = callback, который эмитит `PermissionAsked` и ждёт `answer_permission`. Решение `"chat"` кладёт имя инструмента в `self._allowed_in_chat: set[str]` (только в памяти). Точные имена опций сверить с установленной версией SDK.
 - Конвертер сообщений SDK → событий выделен в чистую функцию `claude_message_to_events(chat_id, msg) -> list[event]` — её тестируем на фикстурах Task 0.5.
 
 - [ ] **Step 1: Тесты:**
@@ -320,10 +320,10 @@ class AgentSession(QObject):
 
 **Interfaces:**
 - Consumes: `AgentSession`, events.
-- Produces: `AgySession(AgentSession)` — процесс `["agy", "-p", "--input-format", "stream-json", "--output-format", "stream-json"] + (["--conversation", session_id] if session_id else [])` с `cwd`, поток-читатель stdout (NDJSON) и stderr. Каждый промпт отправляется в stdin как событие stream-json; к тексту спереди добавляется строка `"Always respond in English.\n\n"`. `answer_permission` ничего не делает (в agy разрешения только по правилам). Строки soft-deny из stderr → `Notice`. `stop_turn` — способ из `agent-probe-notes.md`.
-- Чистая функция `agy_line_to_events(chat_id, line: str) -> list[event]`: `init` → `SessionStarted(conversation_id)`, `step_update` → `AgentText`/`ToolUse`, `result` → `TurnDone`; невалидный JSON → пусто (без исключения).
+- Produces: `AgySession(AgentSession)` — процесс `[agy_path, "-p=", "--input-format", "stream-json", "--output-format", "stream-json"] + (["--conversation", session_id] if session_id else [])` с `cwd`, поток-читатель stdout (NDJSON) и stderr. `agy_path` = `shutil.which("agy")` или `%USERPROFILE%\.gemini\bin\agy.exe`. Процесс создаётся с `CREATE_NEW_PROCESS_GROUP`. Каждый промпт отправляется в stdin строкой `{"event":"user","message":{"role":"user","content":text}}`; к тексту спереди добавляется строка `"Always respond in English.\n\n"`. `answer_permission` ничего не делает (в agy разрешения только по правилам). `result.denied_actions` → `Notice` (строка `jetski: ...` из stderr — тоже `Notice`, если `result` не пришёл). `stop_turn` = `CTRL_BREAK_EVENT` (закрытие stdin ход не останавливает); после остановки процесс завершается, следующий `send` запускает новый с `--conversation`.
+- Разбор вывода — `class AgyStream(chat_id)` с методом `feed(line: str) -> list[event]` (состояние нужно: текст приходит кусками, токены надо суммировать): `init` → `SessionStarted(conversation_id)`; `step_update` `agent_response` копит `text_delta`, на `state: DONE` → `AgentText` (текст шага) и прибавляет `usage` шага к счётчику хода; `step_update` `tool` ACTIVE → `ToolUse`; `result` → `TurnDone` с суммой токенов по шагам (`result.usage` накопительный за весь разговор — не брать) + `Notice` на каждый `denied_actions`; `result` с `status: ERROR`, кроме `finished_reason: interrupted`, → `AgentFailed(error)`; невалидный JSON → пусто (без исключения). Форматы — `Docs/agent-probe-notes.md`.
 
-- [ ] **Step 1: Тесты на фикстурах:** `test_init_maps_conversation_id`, `test_result_maps_turn_done`, `test_garbage_line_ignored`, `test_soft_deny_becomes_notice`, `test_process_crash_emits_failed` (подмена команды на `python -c "import sys; sys.exit(3)"` → `AgentFailed`).
+- [ ] **Step 1: Тесты на фикстурах:** `test_init_maps_conversation_id`, `test_result_maps_turn_done`, `test_garbage_line_ignored`, `test_soft_deny_becomes_notice` (фикстура `permission_soft_deny`), `test_turn_tokens_not_cumulative` (фикстура `resume`: токены хода меньше `result.usage`), `test_interrupted_is_not_failure` (фикстура `interrupted_ctrl_break`), `test_process_crash_emits_failed` (подмена команды на `python -c "import sys; sys.exit(3)"` → `AgentFailed`).
 - [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
 - [ ] **Step 5: [Windows]** ручная проба, как в 1.4.
 - [ ] **Step 6: Commit** `feat: antigravity cli session`.

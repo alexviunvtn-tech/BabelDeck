@@ -1,0 +1,23 @@
+{
+  "cmd": [
+    "-p=",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json"
+  ],
+  "input_format_index": 0,
+  "input_example": {
+    "event": "user",
+    "message": {
+      "role": "user",
+      "content": "Reply with exactly one word: pong"
+    }
+  },
+  "exit_code": 0,
+  "seconds": 46.53,
+  "stop": null,
+  "stopped_after_s": null,
+  "got_result_line": true,
+  "lines": 4
+}

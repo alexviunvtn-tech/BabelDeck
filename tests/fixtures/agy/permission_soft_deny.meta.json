@@ -1,0 +1,23 @@
+{
+  "cmd": [
+    "-p=",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json"
+  ],
+  "input_format_index": 0,
+  "input_example": {
+    "event": "user",
+    "message": {
+      "role": "user",
+      "content": "Create a file named probe_written.txt containing the text hi."
+    }
+  },
+  "exit_code": 0,
+  "seconds": 43.41,
+  "stop": null,
+  "stopped_after_s": null,
+  "got_result_line": true,
+  "lines": 6
+}
