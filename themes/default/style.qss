@@ -1,4 +1,4 @@
-/* Agent Panel default theme. {{a.b}} is replaced with values from theme.json. objectNames: themes/README.md */
+/* BabelDeck default theme. {{a.b}} is replaced with values from theme.json. objectNames: themes/README.md */
 
 QWidget {
     background: {{colors.bg}};

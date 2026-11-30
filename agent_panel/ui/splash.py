@@ -63,6 +63,7 @@ class BootSplash(QWidget):
         self._mono = QFont(theme.value("fonts.mono"), 10)
         self._title_font = QFont(theme.value("fonts.mono"), 26, QFont.Bold)
         self._title_font.setLetterSpacing(QFont.AbsoluteSpacing, 8)
+        self._brand = theme.value("brand.splash_text")
 
         self._t = 0.0
         self._last = time.monotonic()
@@ -215,11 +216,11 @@ class BootSplash(QWidget):
         glow.setAlpha(int(max(0, min(255, 70 * flicker))))
         p.setPen(glow)
         for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
-            p.drawText(rect.translated(dx, dy), Qt.AlignCenter, "AGENT PANEL")
+            p.drawText(rect.translated(dx, dy), Qt.AlignCenter, self._brand)
         text = QColor(self._c["text"])
         text.setAlpha(int(max(120, min(255, 255 * flicker))))
         p.setPen(text)
-        p.drawText(rect, Qt.AlignCenter, "AGENT PANEL")
+        p.drawText(rect, Qt.AlignCenter, self._brand)
 
     def _draw_log(self, p: QPainter, h: int, t: float) -> None:
         p.setFont(self._mono)

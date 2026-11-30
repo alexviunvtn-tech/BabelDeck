@@ -83,3 +83,35 @@ def test_uses_theme_colors(qtbot):
     s.render(img)
     target = QColor(glow).rgb()
     assert any(img.pixel(x, y) == target for x in range(0, img.width(), 2) for y in range(0, img.height(), 2))
+
+
+def test_splash_uses_brand_text(qtbot, monkeypatch):
+    from agent_panel.ui import splash as splash_mod
+
+    drawn = []
+
+    class Recording(splash_mod.QPainter):
+        def drawText(self, *args):
+            drawn.append(args[-1])
+            return super().drawText(*args)
+
+    monkeypatch.setattr(splash_mod, "QPainter", Recording)
+    t = theme()
+    t._data["brand"]["splash_text"] = "MY DECK"
+    s = make(qtbot, t)
+    s.advance(0.7)
+    s.render(QImage(s.size(), QImage.Format_ARGB32))
+    assert "MY DECK" in drawn and "AGENT PANEL" not in drawn
+
+
+def test_theme_brand_fallback(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    themes = tmp_path / "themes"
+    shutil.copytree(Path(__file__).parent.parent / "themes" / "default", themes / "default")
+    (themes / "mine").mkdir()
+    (themes / "mine" / "theme.json").write_text('{"colors": {"accent": "#ff0000"}}', encoding="utf-8")
+    t = load_theme("mine", themes)
+    assert (t.value("brand.title"), t.value("brand.splash_text")) == ("BabelDeck", "BABELDECK")
+    assert t.value("colors.accent") == "#ff0000"

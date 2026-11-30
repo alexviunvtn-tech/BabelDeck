@@ -418,8 +418,8 @@ class Workspace(QObject):
   - `theme.json`: `brand.title = "BabelDeck"`, `brand.splash_text = "BABELDECK"`. `BootSplash` рисует `brand.splash_text`. Логотип — шестиугольник с буквой B. Значения из темы: свою тему можно назвать как угодно.
   - Тексты уведомлений: `Permission needed — #<id> <title>`, `Ready for review — #<id> <title>`, `Agent failed — #<id> <title>`.
 
-- [ ] **Step 1: Тесты:** `test_suppressed_when_thread_visible`; `test_suppressed_when_setting_off`; `test_click_emits_open_for_last`; `test_splash_uses_brand_text` (подменённый `brand.splash_text` попадает в отрисовку — по аналогии с существующим тестом цвета); `test_theme_brand_fallback` (у своей темы нет `brand.*` → значения default).
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: tray notifications and BabelDeck branding`.
+- [x] **Step 1: Тесты:** `test_suppressed_when_thread_visible`; `test_suppressed_when_setting_off`; `test_click_emits_open_for_last`; `test_splash_uses_brand_text` (подменённый `brand.splash_text` попадает в отрисовку — по аналогии с существующим тестом цвета); `test_theme_brand_fallback` (у своей темы нет `brand.*` → значения default).
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: tray notifications and BabelDeck branding`.
 
 ---
 

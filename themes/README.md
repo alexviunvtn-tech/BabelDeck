@@ -12,7 +12,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `style.qss` | Qt stylesheet (like CSS). `{{colors.accent}}` is replaced with the value from `theme.json` |
 | `icons/<name>.svg` | icons by name |
 | `fonts/*.ttf`, `fonts/*.otf` | fonts, registered on start; use their family names in `fonts.*` |
-| `splash/logo.svg` | logo in the boot splash (path set by `splash.logo`) |
+| `splash/logo.svg` | logo in the boot splash and the tray icon of notifications (path set by `splash.logo`) |
 
 ## theme.json keys
 
