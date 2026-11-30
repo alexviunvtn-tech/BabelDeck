@@ -252,7 +252,7 @@ class Store:
   - `needs_translation(text: str, src: str) -> bool` — для `src="ru"`: в тексте есть кириллица; для `src="en"`: в тексте (после маски) есть латинские слова.
   - `translate_text(tr: Translator, text: str, src: str, dst: str) -> str` — маска → построчно и по предложениям, каждое предложение — отдельный вызов `translate` (если предложение длиннее 400 символов — режется дальше; opus-mt выбрасывает предложения, если дать ему несколько сразу, см. `Docs/translation-eval.md`) → перевод → сборка с исходными переводами строк → `unmask`. При `PlaceholderError` пробрасывает исключение.
 
-- [ ] **Step 1: Тесты** (с `FakeTranslator`):
+- [x] **Step 1: Тесты** (с `FakeTranslator`):
 
 ```python
 def test_english_message_skips_translation(): assert not needs_translation("fix the bug in a.py", "ru")
@@ -268,7 +268,7 @@ def test_code_untouched():
     assert "```\nint x = 1;\n```" in translate_text(FakeTranslator(), src, "ru", "en")
 ```
 
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS. Step 5: Commit** `feat: translation pipeline`.
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS. Step 5: Commit** `feat: translation pipeline`.
 
 ### Task 1.3: Общая очередь перевода
 
