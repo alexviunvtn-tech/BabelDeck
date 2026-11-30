@@ -1,6 +1,43 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import Literal, Protocol
+
+Lang = Literal["ru", "en"]
+
+
+class Translator(Protocol):
+    def translate(self, text: str, src: Lang, dst: Lang) -> str:
+        """Translate one segment. No masking here: the pipeline does it."""
+        ...
+
+
+class CT2Translator(Translator):
+    """opus-mt via CTranslate2 + sentencepiece, loaded lazily per direction."""
+
+    def __init__(self, models_dir: Path, device: str = "cpu", threads: int = 4):
+        self._dir, self._device, self._threads = models_dir, device, threads
+        self._loaded: dict[tuple[str, str], tuple] = {}
+
+    def _load(self, src: str, dst: str):
+        if (src, dst) not in self._loaded:
+            import ctranslate2
+            import sentencepiece as spm
+
+            path = self._dir / f"opus-mt-{src}-{dst}"
+            model = ctranslate2.Translator(str(path), device=self._device, intra_threads=self._threads)
+            sp_src = spm.SentencePieceProcessor(model_file=str(path / "source.spm"))
+            sp_dst = spm.SentencePieceProcessor(model_file=str(path / "target.spm"))
+            self._loaded[(src, dst)] = (model, sp_src, sp_dst)
+        return self._loaded[(src, dst)]
+
+    def translate(self, text: str, src: Lang, dst: Lang) -> str:
+        if not text.strip():
+            return text
+        model, sp_src, sp_dst = self._load(src, dst)
+        tokens = sp_src.encode(text, out_type=str) + ["</s>"]  # Marian expects the end token, as HF's tokenizer adds it
+        result = model.translate_batch([tokens], beam_size=4, max_decoding_length=512)
+        return sp_dst.decode(result[0].hypotheses[0])
 
 
 class ModelIntegrityError(Exception):

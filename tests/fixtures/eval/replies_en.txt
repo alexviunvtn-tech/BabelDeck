@@ -1,0 +1,17 @@
+I found the cause in `WheelMesh::Deform`: the suspension offset is applied twice when the speed exceeds the threshold. I removed the second call in E:\Unreal Projects\Diesel\Wheel.as and the wheel now stays on the ground.
+
+The Subdivision Surface modifier smooths UVs by default. Set **UV Smooth** to `Keep Boundaries` in the modifier panel, or apply the modifier after unwrapping.
+
+I added `get_engine_rpm()` to `ADieselVehicle`. It reads the value from the engine component and returns it as a float. Let me know if you want it exposed to Blueprints.
+
+Two tests failed:
+- `test_session_id_persisted` — the column name is wrong.
+- `test_cyrillic_and_spaces_in_path` — the path is stored as bytes instead of text.
+
+Lumen computes global illumination in screen space and with distance fields. The flickering shadows usually come from low **Final Gather Quality** or from meshes that have no distance field. Check `r.Lumen.ScreenProbeGather` settings first.
+
+Done. I renamed the file, updated the imports and left the models/ folder untouched. Should I run the tests now?
+
+I committed the changes with the message "fix: wheel deformation at high speed". Nothing was pushed.
+
+The server crashed because the port in ./logs/server.log is already in use. Restart Houdini after closing the old process, or change the port with the `--port` flag.

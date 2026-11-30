@@ -1,0 +1,17 @@
+Почини `WheelMesh::Deform` в E:\Unreal Projects\Diesel\Wheel.as, колесо проваливается в землю при скорости выше 80.
+
+Посмотри, почему в Blender модификатор Subdivision Surface ломает UV на краях модели.
+
+Добавь в AngelScript класс ADieselVehicle функцию get_engine_rpm, которая возвращает обороты двигателя.
+
+Запусти тесты через `pytest tests/test_store.py -v` и покажи, что упало.
+
+Объясни, как работает Lumen в UE 5.8 и почему у меня на сцене мерцают тени.
+
+- Переименуй файл config.json в settings.json
+- Обнови импорты в agent_panel/app.py
+- Не трогай папку models/
+
+Сделай коммит с сообщением про исправление деформации колеса, но не пушь.
+
+В dcc-mcp сервер не отвечает после перезапуска Houdini, проверь логи в ./logs/server.log.
