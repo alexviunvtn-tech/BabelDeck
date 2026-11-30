@@ -57,16 +57,16 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self._chat_widgets[chat_id])
 
     def new_chat(self, channel_id: int) -> None:
-        n = len(self.store.chats(channel_id)) + 1
-        self.store.add_chat(channel_id, f"chat {n}")
+        chats = self.store.chats(channel_id)
+        self.store.add_chat(channel_id, f"chat {len(chats) + 1}", chats[-1].agent if chats else "claude")
         self.channel_list.reload(self.store)
 
     def new_channel(self) -> None:
         dialog = NewChannelDialog(self.theme, self)
         if dialog.exec():
             name, path, agent = dialog.values()
-            channel = self.store.add_channel(name, path, agent)
-            self.store.add_chat(channel.id, "chat 1")
+            channel = self.store.add_channel(name, path)
+            self.store.add_chat(channel.id, "chat 1", agent)
             self.channel_list.reload(self.store)
 
     # ------------------------------------------------------------ settings and theme

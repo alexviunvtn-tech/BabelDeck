@@ -115,16 +115,16 @@ class Store:
 ```
 - Остальные методы (`messages`, `add_message`, `update_message`, `message`, `set_session_id`, `get/set_setting`) без изменений.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
   - `test_migration_from_v1_drops_channels_keeps_settings` — v1-база с каналом и настройкой `theme=neon` → после `Store()` каналов нет, `get_setting("theme")=="neon"`, рядом есть `panel.db.v1.bak`, `PRAGMA user_version == 2`;
   - `test_fresh_db_is_v2`;
   - `test_agent_lives_on_chat` — в одном канале треды `claude` и `agy`, `chat(id).agent` верный;
   - `test_archived_hidden_by_default` — каналы и треды;
   - `test_delete_channel_removes_its_chats_and_messages` — чужой канал не задет;
   - `test_reply_count`.
-- [ ] **Step 2: FAIL. Step 3: реализовать** (миграция внутри одной транзакции; копия файла через `shutil.copy2` до неё). **Step 4: PASS.**
-- [ ] **Step 5:** Поправить вызовы `add_channel(name, path, agent)` и `Channel.agent` во всём коде и тестах, чтобы пакет импортировался. Сборка UI переделывается в этапе C, временно допустимы `xfail` только в `test_channel_list.py` и `test_controller.py` с пометкой `reason="v2: rewritten in C1/B2"`.
-- [ ] **Step 6: Commit** `feat(store): schema v2 — agent per thread, archive, delete`.
+- [x] **Step 2: FAIL. Step 3: реализовать** (миграция внутри одной транзакции; копия файла через `shutil.copy2` до неё). **Step 4: PASS.**
+- [x] **Step 5:** Поправить вызовы `add_channel(name, path, agent)` и `Channel.agent` во всём коде и тестах, чтобы пакет импортировался. Сборка UI переделывается в этапе C, временно допустимы `xfail` только в `test_channel_list.py` и `test_controller.py` с пометкой `reason="v2: rewritten in C1/B2"`.
+- [x] **Step 6: Commit** `feat(store): schema v2 — agent per thread, archive, delete`.
 
 ### Task A2: Задачи, лента, бриф, закладки
 

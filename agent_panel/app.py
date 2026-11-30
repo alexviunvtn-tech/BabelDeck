@@ -76,7 +76,7 @@ class ChatController(QObject):
     def _send(self, text_en: str, text_ru: str) -> None:
         self.view.append(self._store.add_message(self.chat.id, "user", text_ru=text_ru, text_en=text_en))
         if self._session is None:
-            sid = next((c.agent_session_id for c in self._store.chats(self.channel.id) if c.id == self.chat.id), None)
+            sid = self._store.chat(self.chat.id).agent_session_id
             self._session = self._factory(self.chat.id, self.channel.path, sid)
             self._resuming = sid is not None
             self._session.event.connect(self._on_event)
@@ -169,11 +169,11 @@ class ChatController(QObject):
             self.status_changed.emit(self.chat.id, status)
 
 
-def session_factory(channel: Channel, store: Store) -> SessionFactory:
+def session_factory(chat: Chat, store: Store) -> SessionFactory:
     from agent_panel.agents.agy import AgySession
     from agent_panel.agents.claude import ClaudeSession
 
-    if channel.agent == "agy":
+    if chat.agent == "agy":
         return AgySession
     user_settings = store.get_setting("claude_user_settings", "1") == "1"
     return lambda chat_id, cwd, sid: ClaudeSession(chat_id, cwd, sid, user_settings=user_settings)
@@ -214,7 +214,7 @@ def main() -> int:
     def open_chat(chat_id: int) -> None:
         if chat_id not in controllers:
             channel, chat = next((ch, c) for ch in store.channels() for c in store.chats(ch.id) if c.id == chat_id)
-            ctrl = ChatController(chat, channel, store, worker, session_factory(channel, store), window.theme)
+            ctrl = ChatController(chat, channel, store, worker, session_factory(chat, store), window.theme)
             ctrl.status_changed.connect(window.channel_list.set_status)
             controllers[chat_id] = ctrl
             window.set_chat_widget(chat_id, ctrl.widget)

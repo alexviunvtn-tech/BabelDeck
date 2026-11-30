@@ -79,8 +79,8 @@ def env(qtbot, tmp_path):
 
     def make(script=REPLY, delay=0.0, agent="claude", preview="0"):
         store.set_setting("preview", preview)
-        ch = store.add_channel(f"ch{len(made)}", Path("."), agent)
-        chat = store.add_chat(ch.id, "chat 1")
+        ch = store.add_channel(f"ch{len(made)}", Path("."))
+        chat = store.add_chat(ch.id, "chat 1", agent)
         sessions = []
 
         def factory(chat_id, cwd, sid):
@@ -249,8 +249,9 @@ def test_session_factory_follows_settings(tmp_path):
     from agent_panel.agents.claude import ClaudeSession
     from agent_panel.app import session_factory
     store = Store(tmp_path / "p.db")
-    claude = store.add_channel("c", Path("."), "claude")
-    agy = store.add_channel("a", Path("."), "agy")
+    ch = store.add_channel("c", Path("."))
+    claude = store.add_chat(ch.id, "c", "claude")
+    agy = store.add_chat(ch.id, "a", "agy")
     assert session_factory(claude, store)(1, Path("."), None)._user_settings is True
     store.set_setting("claude_user_settings", "0")
     assert session_factory(claude, store)(1, Path("."), None)._user_settings is False

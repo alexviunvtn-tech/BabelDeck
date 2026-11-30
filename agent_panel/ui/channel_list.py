@@ -11,7 +11,6 @@ from .theme import Theme
 Status = Literal["idle", "working", "needs_permission", "new"]
 _URGENCY = {"idle": 0, "new": 1, "working": 2, "needs_permission": 3}
 _BADGE_TEXT = {"idle": "", "new": "new", "working": "working", "needs_permission": "needs permission"}
-_AGENT_LABEL = {"claude": "C", "agy": "A"}
 
 
 def _set_badge(badge: QLabel, status: Status) -> None:
@@ -63,7 +62,7 @@ class ChannelList(QWidget):
         self._chat_channel.clear()
         for ch in store.channels():
             top = self._row(None, ("channel", ch.id), "ChannelItem", "ChannelName",
-                            f"# {ch.name}  {_AGENT_LABEL.get(ch.agent, '?')}", ch.agent, f"{ch.path}")
+                            f"# {ch.name}", "chat", f"{ch.path}")
             for chat in store.chats(ch.id):
                 self._chat_channel[chat.id] = ch.id
                 self._row(top, ("chat", chat.id), "ChatItem", "ChatName", chat.title, "chat", "")

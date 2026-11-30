@@ -14,11 +14,11 @@ from agent_panel.ui.theme import load_theme
 @pytest.fixture
 def store(tmp_path):
     s = Store(tmp_path / "p.db")
-    game = s.add_channel("ue-game", Path("E:/Game"), "claude")
-    s.add_chat(game.id, "chat 1")
-    s.add_chat(game.id, "chat 2")
-    dcc = s.add_channel("dcc-mcp", Path("E:/dcc"), "agy")
-    s.add_chat(dcc.id, "chat 1")
+    game = s.add_channel("ue-game", Path("E:/Game"))
+    s.add_chat(game.id, "chat 1", "claude")
+    s.add_chat(game.id, "chat 2", "claude")
+    dcc = s.add_channel("dcc-mcp", Path("E:/dcc"))
+    s.add_chat(dcc.id, "chat 1", "agy")
     return s
 
 
