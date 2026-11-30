@@ -1,0 +1,66 @@
+/* Agent Panel default theme. {{a.b}} is replaced with values from theme.json. objectNames: themes/README.md */
+
+QWidget {
+    background: {{colors.bg}};
+    color: {{colors.text}};
+    font-size: {{fonts.size}}pt;
+}
+
+QMainWindow::separator { background: {{colors.border}}; width: 1px; }
+
+QPushButton, QToolButton {
+    background: {{colors.panel_alt}};
+    border: 1px solid {{colors.border}};
+    border-radius: {{radius}}px;
+    padding: 5px 12px;
+}
+QPushButton:hover, QToolButton:hover { border-color: {{colors.accent}}; }
+QPushButton:disabled, QToolButton:disabled { color: {{colors.text_dim}}; }
+QPushButton:checked, QToolButton:checked { border-color: {{colors.accent}}; color: {{colors.accent}}; }
+
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox {
+    background: {{colors.panel}};
+    border: 1px solid {{colors.border}};
+    border-radius: {{radius}}px;
+    padding: 4px;
+    selection-background-color: {{colors.accent2}};
+}
+QPlainTextEdit:focus, QLineEdit:focus { border-color: {{colors.accent}}; }
+
+QScrollBar:vertical { background: {{colors.bg}}; width: 8px; }
+QScrollBar::handle:vertical { background: {{colors.border}}; border-radius: 4px; min-height: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+
+/* ---- channel list ---- */
+#ChannelList { background: {{colors.panel}}; border-right: 1px solid {{colors.border}}; }
+#ChannelList QTreeWidget { background: {{colors.panel}}; border: none; }
+#ChannelList QTreeWidget::item { padding: 4px; }
+#ChannelList QTreeWidget::item:selected { background: {{colors.panel_alt}}; color: {{colors.accent}}; }
+#StatusBadge { border-radius: 4px; padding: 0 4px; color: {{colors.bg}}; }
+#StatusBadge[status="working"] { background: {{colors.accent}}; }
+#StatusBadge[status="needs_permission"] { background: {{colors.warn}}; }
+#StatusBadge[status="new"] { background: {{colors.accent2}}; }
+#StatusBadge[status="idle"] { background: transparent; }
+
+/* ---- chat ---- */
+#ChatView { background: {{colors.bg}}; }
+#UserBubble { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 8px; }
+#AgentBubble { background: {{colors.agent_bubble}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; padding: 8px; }
+#ToolLine { color: {{colors.text_dim}}; font-family: "{{fonts.mono}}"; }
+#NoticeLine { color: {{colors.warn}}; border-left: 3px solid {{colors.warn}}; padding-left: 6px; }
+#ErrorLine { color: {{colors.error}}; border-left: 3px solid {{colors.error}}; padding-left: 6px; }
+#TokenLabel { color: {{colors.text_dim}}; }
+#ShowOriginalButton { background: transparent; border: none; color: {{colors.accent}}; padding: 0; }
+
+/* ---- composer ---- */
+#Composer { background: {{colors.panel}}; border-top: 1px solid {{colors.border}}; }
+#SendAsIsButton { color: {{colors.text_dim}}; }
+
+/* ---- permission card ---- */
+#PermissionCard { background: {{colors.panel_alt}}; border: 1px solid {{colors.warn}}; border-radius: {{radius}}px; }
+#AllowOnceButton, #AllowChatButton { border-color: {{colors.ok}}; }
+#DenyButton { border-color: {{colors.error}}; }
+
+/* ---- splash ---- */
+#BootSplash { background: {{colors.bg}}; }
+#SplashContinueButton { border-color: {{colors.accent}}; color: {{colors.accent}}; }

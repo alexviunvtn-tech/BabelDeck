@@ -1,0 +1,31 @@
+{
+  "colors": {
+    "bg": "#0b0f17",
+    "panel": "#111826",
+    "panel_alt": "#172133",
+    "text": "#d8e3f0",
+    "text_dim": "#7d8ba1",
+    "accent": "#2ee6d6",
+    "accent2": "#7c5cff",
+    "ok": "#3ddc84",
+    "warn": "#ffb547",
+    "error": "#ff5470",
+    "border": "#22304a",
+    "user_bubble": "#16324a",
+    "agent_bubble": "#141c2b"
+  },
+  "fonts": {
+    "ui": "Segoe UI",
+    "mono": "Cascadia Mono",
+    "size": 10
+  },
+  "radius": 8,
+  "spacing": 8,
+  "splash": {
+    "enabled": true,
+    "duration_ms": 2000,
+    "grid_color": "#1f6f8b",
+    "glow_color": "#2ee6d6",
+    "logo": "splash/logo.svg"
+  }
+}

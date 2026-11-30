@@ -355,13 +355,13 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
 - Иконки (минимум): `send, stop, preview, claude, agy, channel, chat, add, settings, allow, deny, original, warning`.
 - Горячая перезагрузка: `Ctrl+Shift+R` в главном окне → `load_theme` + `apply_theme` (подключается в Task 2.3).
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_missing_key_falls_back` — тема `custom` без `colors.accent` → значение из default, в `warnings` есть запись;
   - `test_missing_icon_falls_back`;
   - `test_broken_json_falls_back_to_default` — битый `theme.json` → `load_theme` возвращает default + warning, без исключения (Review Focus 5);
   - `test_qss_placeholders_resolved` — после подстановки в QSS нет `{{`;
   - `test_no_hardcoded_style` — в `agent_panel/ui/*.py` нет регулярок `#[0-9a-fA-F]{3,8}\b`, `QColor\(\d`, `\.svg"`, `setFont\(QFont\("` (кроме `theme.py`).
-- [ ] **Step 2: FAIL. Step 3: реализовать** + `themes/README.md` (таблица ключей `theme.json` и список `objectName`, который пополняется в задачах 2.2–2.5). **Step 4: PASS. Step 5: Commit** `feat: replaceable themes`.
+- [x] **Step 2: FAIL. Step 3: реализовать** + `themes/README.md` (таблица ключей `theme.json` и список `objectName`, который пополняется в задачах 2.2–2.5). **Step 4: PASS. Step 5: Commit** `feat: replaceable themes`.
 
 ### Task 2.2: Главное окно и каналы
 
