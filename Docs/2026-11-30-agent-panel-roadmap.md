@@ -446,8 +446,8 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
 **Interfaces:**
 - Produces: `@dataclass CheckResult(name: str, ok: bool, detail: str)`; `run_checks(store_path: Path, models_dir: Path, theme: Theme, which: Callable[[str], str | None] = shutil.which) -> Iterator[CheckResult]` — по порядку: `DATABASE`, `TRANSLATOR MODELS` (verify_models), `CLAUDE CODE` (`claude --version`, таймаут 5 с), `ANTIGRAVITY CLI` (`agy --version`), `THEME` (`theme.warnings` пусто → OK, иначе `ok=True`, detail с предупреждениями). Ни одна проверка не бросает исключение.
 
-- [ ] **Step 1: Тесты:** `test_missing_cli_reports_fail` (`which` → `None`), `test_all_ok_with_fakes`, `test_check_never_raises` (повреждённая база → `ok=False`).
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: startup checks`.
+- [x] **Step 1: Тесты:** `test_missing_cli_reports_fail` (`which` → `None`), `test_all_ok_with_fakes`, `test_check_never_raises` (повреждённая база → `ok=False`).
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: startup checks`.
 
 ### Task 3.2: Заставка BootSplash
 
