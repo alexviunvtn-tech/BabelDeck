@@ -7,6 +7,7 @@ from agent_panel.orders import AGENT_ALIASES, OrderError, check_refs, parse_orde
 from agent_panel.store import FeedItem, Store
 from agent_panel.workspace import Workspace
 
+from .bookmarks import BookmarksBar
 from .composer import Composer
 from .dialogs import NewThreadDialog
 from .theme import Theme
@@ -52,6 +53,7 @@ class ChannelView(QWidget):
     thread_requested = Signal(int)  # chat_id
     brief_requested = Signal(int)  # channel_id
     tasks_requested = Signal(int)  # channel_id
+    hint = Signal(str)  # a short message for the status bar
 
     def __init__(self, channel_id: int, store: Store, workspace: Workspace, theme: Theme):
         super().__init__()
@@ -63,6 +65,9 @@ class ChannelView(QWidget):
         self.header.brief_button.clicked.connect(lambda: self.brief_requested.emit(channel_id))
         self.header.tasks_button.clicked.connect(lambda: self.tasks_requested.emit(channel_id))
         self.header.new_thread_button.clicked.connect(self._new_thread)
+        self.bookmarks = BookmarksBar(channel_id, store, theme)
+        self.bookmarks.hint.connect(self.hint)
+        self.header.bookmarks_slot.addWidget(self.bookmarks)
 
         self.feed_widget = QWidget()
         self.feed_widget.setObjectName("ChannelFeed")
@@ -97,7 +102,9 @@ class ChannelView(QWidget):
         open_tasks = [t for t in self._store.tasks(self.channel_id) if t.status != "done"]
         self.header.tasks_button.setText(f"Tasks ({len(open_tasks)})")
         while self._feed.count() > 1:  # keep the stretch at the end
-            self._feed.takeAt(0).widget().deleteLater()
+            old = self._feed.takeAt(0).widget()
+            old.setParent(None)  # gone at once, deleted when Qt is ready
+            old.deleteLater()
         for item in self._store.feed(self.channel_id):
             self._feed.insertWidget(self._feed.count() - 1, self._item(item))
         self._scroll.verticalScrollBar().setValue(self._scroll.verticalScrollBar().maximum())

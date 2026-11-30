@@ -74,6 +74,7 @@ class MainWindow(QMainWindow):
             view.thread_requested.connect(self.open_thread)
             view.brief_requested.connect(self.open_brief)
             view.tasks_requested.connect(self.open_tasks)
+            view.hint.connect(lambda text: self.show_warnings([text]))
             self._channel_views[channel_id] = view
             self.center.addWidget(view)
         self.center.setCurrentWidget(self._channel_views[channel_id])

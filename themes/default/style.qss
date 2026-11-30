@@ -72,6 +72,10 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #DoneButton:enabled { border-color: {{colors.ok}}; }
 #ReturnButton:enabled { border-color: {{colors.warn}}; }
 
+#BookmarkButton { background: transparent; border: none; color: {{colors.accent}}; padding: 2px 6px; }
+#BookmarkButton:hover { text-decoration: underline; }
+#AddBookmarkButton { background: transparent; border: 1px dashed {{colors.border}}; padding: 0 8px; }
+
 /* ---- brief ---- */
 #BriefStatus { color: {{colors.text_dim}}; }
 #BriefStatus[state="translated"] { color: {{colors.ok}}; }

@@ -379,8 +379,8 @@ class Workspace(QObject):
 **Interfaces:**
 - Produces: `BookmarksBar(QWidget)` (objectName `BookmarksBar`): кнопки-закладки (`BookmarkButton`), клик → `open_target(target)`, `+` → `BookmarkDialog` (название, путь или URL, `Browse…` для файла или папки), правый клик → `Remove`. `open_target(target: str) -> bool`: путь → `QUrl.fromLocalFile`; URL — только `http`, `https`, `file`, иначе `False` и подсказка `Only web links and files can be bookmarked.`; `QDesktopServices.openUrl`.
 
-- [ ] **Step 1: Тесты:** `test_add_and_render_bookmark`; `test_open_rejects_other_schemes` (`javascript:`, `ftp:`, `cmd:`); `test_open_local_path_uses_file_url` (подменить `QDesktopServices.openUrl` через monkeypatch); `test_remove_bookmark`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): channel bookmarks`.
+- [x] **Step 1: Тесты:** `test_add_and_render_bookmark`; `test_open_rejects_other_schemes` (`javascript:`, `ftp:`, `cmd:`); `test_open_local_path_uses_file_url` (подменить `QDesktopServices.openUrl` через monkeypatch); `test_remove_bookmark`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): channel bookmarks`.
 
 ### Task C7: Activity
 

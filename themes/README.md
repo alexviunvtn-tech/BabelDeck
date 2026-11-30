@@ -70,6 +70,9 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `BriefStatus` | translation state; property `state` = `empty` / `translating` / `translated` / `failed` |
 | `TasksPanel` | Tasks dialog of a channel |
 | `TasksTable`, `TaskFilter` | task table and its status filter |
+| `BookmarksBar` | bookmarks under the channel header |
+| `BookmarkButton`, `AddBookmarkButton` | a bookmark, the `+` button |
+| `BookmarkDialog` | Add bookmark dialog |
 | `ChatView`, `ChatFeed` | message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |

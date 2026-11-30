@@ -180,3 +180,15 @@ def test_refresh_on_workspace_activity(env, qtbot):
     v = view()
     ws.post(ch.id, "@claude go", "@claude иди")
     qtbot.waitUntil(lambda: "FeedSummary" in [w.objectName() for w in v.feed_items()], timeout=3000)
+
+
+def test_bookmarks_bar_in_header(env, qtbot):
+    from agent_panel.ui.bookmarks import BookmarksBar
+    store, ws, ch, view, _ = env
+    store.add_bookmark(ch.id, "evil", "cmd:calc")
+    v = view()
+    bar = v.header.findChild(BookmarksBar, "BookmarksBar")
+    assert bar is not None and bar.channel_id == ch.id
+    with qtbot.waitSignal(v.hint, timeout=1000) as sig:
+        bar.findChild(QPushButton, "BookmarkButton").click()
+    assert sig.args == ["Only web links and files can be bookmarked."]
