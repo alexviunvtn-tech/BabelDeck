@@ -403,8 +403,8 @@ class Workspace(QObject):
 - Consumes: `Store.search` (A3).
 - Produces: `SearchView(QWidget)` (objectName `SearchView`): `run(query)`, результаты `SearchResult` (значок вида, канал, тред, сниппет с подсветкой совпадения), клик → `thread_requested(chat_id)` или `channel_requested(channel_id)` (для брифа и заметок без треда). Пустой результат → `No results for “…”`. Поиск запускается по Enter в `SearchBox`, без поиска на каждую букву.
 
-- [ ] **Step 1: Тесты:** `test_results_rendered`; `test_click_message_opens_thread`; `test_click_brief_opens_channel`; `test_no_results_message`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): search view`.
+- [x] **Step 1: Тесты:** `test_results_rendered`; `test_click_message_opens_thread`; `test_click_brief_opens_channel`; `test_no_results_message`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): search view`.
 
 ### Task C9: Уведомления и бренд BabelDeck
 

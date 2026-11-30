@@ -1,0 +1,72 @@
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QWidget
+
+from agent_panel.store import Store
+from agent_panel.ui.search_view import SearchView
+from agent_panel.ui.theme import load_theme
+
+
+@pytest.fixture
+def env(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    ch = store.add_channel("game", Path("."))
+    chat = store.add_chat(ch.id, "колесо", "claude")
+    view = SearchView(store, load_theme("default"))
+    qtbot.addWidget(view)
+    return view, store, ch, chat
+
+
+def results(view):
+    return view.findChildren(QWidget, "SearchResult")
+
+
+def test_results_rendered(env):
+    view, store, ch, chat = env
+    store.add_message(chat.id, "agent", text_ru="Колесо <b>готово</b>", text_en="Wheel done")
+    view.run("колесо")
+    [r] = results(view)
+    text = r.findChild(QLabel, "SearchSnippet").text()
+    assert "<b>Колесо</b>" in text and "&lt;b&gt;готово&lt;/b&gt;" in text  # match highlighted, the rest escaped
+    assert f"# game  ·  #{chat.id} колесо" in r.findChild(QLabel, "SearchPlace").text()
+    assert view.findChild(QLabel, "SearchEmpty").isHidden()
+
+
+def test_click_message_opens_thread(env, qtbot):
+    view, store, ch, chat = env
+    store.add_message(chat.id, "user", text_ru="почини колесо")
+    view.run("почини")
+    with qtbot.waitSignal(view.thread_requested, timeout=1000) as sig:
+        qtbot.mouseClick(results(view)[0], Qt.LeftButton)
+    assert sig.args == [chat.id]
+
+
+def test_click_brief_opens_channel(env, qtbot):
+    view, store, ch, chat = env
+    store.set_brief(ch.id, "Цели: гонки")
+    store.add_feed(ch.id, "note", text_ru="заметка про гонки")
+    view.run("гонки")
+    assert len(results(view)) == 2
+    for r in results(view):
+        with qtbot.waitSignal(view.channel_requested, timeout=1000) as sig:
+            qtbot.mouseClick(r, Qt.LeftButton)
+        assert sig.args == [ch.id]
+
+
+def test_no_results_message(env):
+    view, *_ = env
+    view.run("ничего")
+    empty = view.findChild(QLabel, "SearchEmpty")
+    assert not empty.isHidden() and empty.text() == "No results for “ничего”"
+    assert results(view) == []
+
+
+def test_new_search_replaces_results(env):
+    view, store, ch, chat = env
+    store.add_message(chat.id, "user", text_ru="альфа")
+    store.add_message(chat.id, "user", text_ru="бета")
+    view.run("альфа")
+    view.run("бета")
+    assert len(results(view)) == 1

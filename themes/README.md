@@ -77,6 +77,10 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ActivityGroup` | "Needs permission" / "Needs review" headings |
 | `ActivityRow` | one item; property `kind` = `permission` / `review` |
 | `ActivityEmpty` | "Nothing needs you right now." |
+| `SearchView`, `SearchTitle` | Search page and its title |
+| `SearchResult` | one result (click opens the thread or channel) |
+| `SearchPlace`, `SearchSnippet` | where it was found, the text with the match in bold |
+| `SearchEmpty` | "No results for …" |
 | `ChatView`, `ChatFeed` | message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |

@@ -11,6 +11,7 @@ from .activity_view import ActivityView
 from .brief_editor import BriefEditor
 from .channel_view import ChannelView
 from .dialogs import NewChannelDialog, SettingsDialog
+from .search_view import SearchView
 from .sidebar import Sidebar
 from .tasks_panel import TasksPanel
 from .theme import Theme, apply_theme, load_theme
@@ -41,6 +42,10 @@ class MainWindow(QMainWindow):
         self.activity_view = ActivityView(store, workspace, theme)
         self.activity_view.thread_requested.connect(self.open_thread)
         self.center.addWidget(self.activity_view)
+        self.search_view = SearchView(store, theme)
+        self.search_view.thread_requested.connect(self.open_thread)
+        self.search_view.channel_requested.connect(self.sidebar.select_channel)
+        self.center.addWidget(self.search_view)
         self.thread_area = QSplitter()
         self.thread_area.setObjectName("ThreadArea")
         self.thread_area.hide()
@@ -67,12 +72,17 @@ class MainWindow(QMainWindow):
         self.sidebar.channel_selected.connect(self.show_channel)
         self.sidebar.activity_selected.connect(lambda: self.center.setCurrentWidget(self.activity_view))
         workspace.activity_changed.connect(self._update_activity_count)
+        self.sidebar.search_submitted.connect(self.search)
         workspace.thread_opened.connect(self.open_thread)
         workspace.thread_status.connect(self.sidebar.set_thread_status)
         self.sidebar.reload(store)
         self.show_warnings(theme.warnings)
 
     # ------------------------------------------------------------ channels
+
+    def search(self, query: str) -> None:
+        self.search_view.run(query)
+        self.center.setCurrentWidget(self.search_view)
 
     def _update_activity_count(self) -> None:
         self.sidebar.set_activity_count(self.activity_view.count())

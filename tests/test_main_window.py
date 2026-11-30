@@ -155,3 +155,18 @@ def test_activity_in_center_and_counter(env, qtbot):
     assert isinstance(w.center.currentWidget(), ActivityView)
     w.center.currentWidget().thread_requested.emit(b.id)
     assert w.pane_ids() == [b.id]
+
+
+def test_search_from_sidebar(env, qtbot):
+    from agent_panel.ui.search_view import SearchView
+    w, store, ws, ch, (a, b, c) = env
+    store.add_message(b.id, "user", text_ru="почини колесо")
+    store.set_brief(ch.id, "про колесо")
+    w.sidebar.search_submitted.emit("колесо")
+    view = w.center.currentWidget()
+    assert isinstance(view, SearchView)
+    view.thread_requested.emit(b.id)
+    assert w.pane_ids() == [b.id]
+    view.channel_requested.emit(ch.id)
+    assert isinstance(w.center.currentWidget(), ChannelView)
+    assert w.sidebar.current_channel() == ch.id
