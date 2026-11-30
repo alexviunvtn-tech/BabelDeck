@@ -1,0 +1,207 @@
+"""Wiring: one ChatController per open chat, one shared translation worker, the main window."""
+import sys
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
+from agent_panel.agents.base import AgentSession
+from agent_panel.agents.events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse,
+                                       TurnDone)
+from agent_panel.store import Channel, Chat, Store
+from agent_panel.translate.worker import TranslationWorker
+from agent_panel.ui.chat_view import ChatView
+from agent_panel.ui.composer import Composer
+from agent_panel.ui.permission_card import PermissionCard
+from agent_panel.ui.theme import Theme
+
+SessionFactory = Callable[[int, Path, str | None], AgentSession]
+
+
+class ChatController(QObject):
+    status_changed = Signal(int, str)  # chat_id, idle | working | needs_permission | new
+
+    def __init__(self, chat: Chat, channel: Channel, store: Store, worker: TranslationWorker,
+                 session_factory: SessionFactory, theme: Theme):
+        super().__init__()
+        self.chat, self.channel = chat, channel
+        self._store, self._worker, self._factory = store, worker, session_factory
+        self._session: AgentSession | None = None
+        self._jobs: dict[str, int | None] = {}  # job id -> agent message id (None for the composer's job)
+        self._n = 0
+        self._cards: dict[str, PermissionCard] = {}
+        self._last_agent: int | None = None
+        self._active = False
+        self._status = "idle"
+
+        self.view = ChatView(theme)
+        self.composer = Composer(store, theme)
+        self.widget = QWidget()
+        self.widget.setObjectName("ChatPage")
+        lay = QVBoxLayout(self.widget)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.view, 1)
+        lay.addWidget(self.composer)
+        self._theme = theme
+        self.view.show_messages(store.messages(chat.id))
+
+        self.composer.translate_requested.connect(self._translate_input)
+        self.composer.send_requested.connect(self._send)
+        self.composer.stop_requested.connect(self._stop)
+        worker.done.connect(self._on_translated)
+        worker.failed.connect(self._on_translation_failed)
+
+    # ------------------------------------------------------------ public
+
+    def set_active(self, active: bool) -> None:
+        self._active = active
+        if active and self._status == "new":
+            self._set_status("idle")
+
+    def close(self) -> None:
+        if self._session is not None:
+            self._session.close()
+
+    # ------------------------------------------------------------ composer side
+
+    def _translate_input(self, text_ru: str) -> None:
+        self._n += 1
+        job = f"in:{self.chat.id}:{self._n}"
+        self._jobs[job] = None
+        self._worker.submit(job, text_ru, "ru", "en")
+
+    def _send(self, text_en: str, text_ru: str) -> None:
+        self.view.append(self._store.add_message(self.chat.id, "user", text_ru=text_ru, text_en=text_en))
+        if self._session is None:
+            sid = next((c.agent_session_id for c in self._store.chats(self.channel.id) if c.id == self.chat.id), None)
+            self._session = self._factory(self.chat.id, self.channel.path, sid)
+            self._session.event.connect(self._on_event)
+        self._session.send(text_en)
+        self.composer.set_busy(True)
+        self._set_status("working")
+
+    def _stop(self) -> None:
+        if self._session is not None:
+            self._session.stop_turn()
+
+    # ------------------------------------------------------------ translation results
+
+    def _on_translated(self, job: str, result: str) -> None:
+        if job not in self._jobs:
+            return  # another chat's job
+        message_id = self._jobs.pop(job)
+        if message_id is None:
+            self.composer.set_translation(result)
+        else:
+            self._store.update_message(message_id, text_ru=result)
+            self.view.update_message(self._store.message(message_id))
+
+    def _on_translation_failed(self, job: str, error: str) -> None:
+        if job not in self._jobs:
+            return
+        if self._jobs.pop(job) is None:
+            self.composer.translation_failed(error)
+        else:
+            self._add("notice", f"Translation failed, showing the English text. ({error})")
+
+    # ------------------------------------------------------------ agent events
+
+    def _on_event(self, e) -> None:
+        if isinstance(e, SessionStarted):
+            self._store.set_session_id(self.chat.id, e.session_id)  # at once: survives a crash mid-turn
+        elif isinstance(e, AgentText):
+            m = self._add("agent", e.text_en)
+            self._last_agent = m.id
+            job = f"out:{self.chat.id}:{m.id}"
+            self._jobs[job] = m.id
+            self._worker.submit(job, e.text_en, "en", "ru")
+        elif isinstance(e, ToolUse):
+            self._add("tool", f"{e.name}: {e.summary}" if e.summary else e.name)
+        elif isinstance(e, PermissionAsked):
+            card = PermissionCard(e.request_id, e.tool, e.summary, self._theme)
+            card.decided.connect(self._on_decided)
+            self._cards[e.request_id] = card
+            self.view.append_widget(card)
+            self._set_status("needs_permission")
+        elif isinstance(e, Notice):
+            self._add("notice", e.text_en)
+        elif isinstance(e, AgentFailed):
+            self._add("error", e.message)
+            self._turn_over()
+        elif isinstance(e, TurnDone):
+            if self._last_agent is not None and (e.tokens_in is not None or e.tokens_out is not None):
+                self._store.update_message(self._last_agent, tokens_in=e.tokens_in, tokens_out=e.tokens_out)
+                self.view.update_message(self._store.message(self._last_agent))
+            self._last_agent = None
+            self._turn_over()
+
+    def _on_decided(self, request_id: str, decision: str) -> None:
+        self._cards.pop(request_id, None)
+        self._session.answer_permission(request_id, decision)
+        if not self._cards:
+            self._set_status("working")
+
+    def _turn_over(self) -> None:
+        for card in self._cards.values():  # the turn ended without an answer: the agent got no permission
+            card.lock("deny")
+        self._cards.clear()
+        busy = self._session is not None and self._session.busy
+        self.composer.set_busy(busy)
+        self._set_status("working" if busy else "idle" if self._active else "new")
+
+    def _add(self, role: str, text_en: str):
+        m = self._store.add_message(self.chat.id, role, text_en=text_en)
+        self.view.append(m)
+        return m
+
+    def _set_status(self, status: str) -> None:
+        if status != self._status:
+            self._status = status
+            self.status_changed.emit(self.chat.id, status)
+
+
+def main() -> int:
+    from agent_panel.agents.agy import AgySession
+    from agent_panel.agents.claude import ClaudeSession
+    from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
+    from agent_panel.translate.engine import CT2Translator, ModelIntegrityError, verify_models
+    from agent_panel.ui.main_window import MainWindow
+    from agent_panel.ui.theme import apply_theme, load_theme
+
+    app = QApplication(sys.argv)
+    ensure_dirs()
+    store = Store(DATA_DIR / "panel.db")
+    theme = load_theme(store.get_setting("theme", "default"))
+    apply_theme(app, theme)
+    warnings = list(theme.warnings)
+    try:
+        verify_models(MODELS_DIR)
+    except ModelIntegrityError as e:
+        warnings.append(f"Translator models: {e}. Messages can only be sent as is.")
+    worker = TranslationWorker(CT2Translator(MODELS_DIR))
+    worker.start()
+
+    window = MainWindow(store, theme)
+    window.show_warnings(warnings)
+    controllers: dict[int, ChatController] = {}
+
+    def open_chat(chat_id: int) -> None:
+        if chat_id not in controllers:
+            channel, chat = next((ch, c) for ch in store.channels() for c in store.chats(ch.id) if c.id == chat_id)
+            session_cls = ClaudeSession if channel.agent == "claude" else AgySession
+            ctrl = ChatController(chat, channel, store, worker, session_cls, window.theme)
+            ctrl.status_changed.connect(window.channel_list.set_status)
+            controllers[chat_id] = ctrl
+            window.set_chat_widget(chat_id, ctrl.widget)
+        for cid, ctrl in controllers.items():
+            ctrl.set_active(cid == chat_id)
+        window.show_chat(chat_id)
+
+    window.channel_list.chat_selected.connect(open_chat)
+    window.show()
+    code = app.exec()
+    for ctrl in controllers.values():
+        ctrl.close()
+    worker.shutdown()
+    return code

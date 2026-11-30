@@ -53,3 +53,11 @@ def test_cyrillic_and_spaces_in_path(tmp_path):
 def test_schema_version(tmp_path):
     s = Store(tmp_path / "p.db")
     assert s._db.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_read_one_message(tmp_path):
+    s = Store(tmp_path / "p.db")
+    chat = s.add_chat(s.add_channel("g", Path("E:/G"), "claude").id, "c")
+    m = s.add_message(chat.id, "agent", text_en="hi")
+    s.update_message(m.id, text_ru="привет")
+    assert s.message(m.id).text_ru == "привет"

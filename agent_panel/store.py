@@ -87,7 +87,7 @@ class Store:
     def add_message(self, chat_id: int, role: Role, text_ru=None, text_en=None, tokens_in=None, tokens_out=None) -> Message:
         mid = self._insert("INSERT INTO messages (chat_id, role, text_ru, text_en, tokens_in, tokens_out) "
                            "VALUES (?, ?, ?, ?, ?, ?)", (chat_id, role, text_ru, text_en, tokens_in, tokens_out))
-        return self._message(mid)
+        return self.message(mid)
 
     def update_message(self, message_id: int, **fields) -> None:
         unknown = set(fields) - _MESSAGE_FIELDS
@@ -97,7 +97,7 @@ class Store:
             cols = ", ".join(f"{k} = ?" for k in fields)
             self._q(f"UPDATE messages SET {cols} WHERE id = ?", (*fields.values(), message_id))
 
-    def _message(self, message_id: int) -> Message:
+    def message(self, message_id: int) -> Message:
         [row] = self._q("SELECT id, chat_id, role, text_ru, text_en, tokens_in, tokens_out, created_at "
                         "FROM messages WHERE id = ?", (message_id,))
         return Message(*row)

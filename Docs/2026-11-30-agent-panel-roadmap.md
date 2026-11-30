@@ -424,13 +424,13 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
   - сигнал `status_changed(int chat_id, str status)` → `ChannelList.set_status`.
 - `session_factory` по `channel.agent`: `ClaudeSession` или `AgySession`. В тестах — `FakeSession`, которая по `send` эмитит заданный список событий.
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_two_chats_run_in_parallel` — два контроллера с `FakeSession` (задержка 200 мс), оба получают `TurnDone`, ни один не ждал другого;
   - `test_permission_in_background_chat_sets_badge` — `PermissionAsked` в неоткрытом чате → статус `needs_permission`, карточка ждёт;
   - `test_session_id_saved_on_start` — после `SessionStarted` (до `TurnDone`) в `store` есть id;
   - `test_failed_agent_does_not_affect_other_chat`;
   - `test_message_while_busy_is_queued` — второй `send` во время хода выполняется после `TurnDone`.
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
 - [ ] **Step 5: [Windows]** `python -m agent_panel` (пока без заставки): создать канал `E:\Slack\.probe` с Claude Code, второй — с Antigravity; отправить в оба по сообщению одновременно; оба отвечают по-русски, `Show original` показывает английский, `Ctrl+Shift+R` применяет правку цвета в `theme.json`.
 - [ ] **Step 6: Commit** `feat: wire chats, parallel sessions`.
 
