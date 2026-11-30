@@ -48,6 +48,7 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #AgentBubble { background: {{colors.agent_bubble}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; padding: 8px; }
 #ToolLine { color: {{colors.text_dim}}; font-family: "{{fonts.mono}}"; }
 #NoticeLine { color: {{colors.warn}}; border-left: 3px solid {{colors.warn}}; padding-left: 6px; }
+#ComposerHint { color: {{colors.warn}}; padding: 2px 6px; }
 #ErrorLine { color: {{colors.error}}; border-left: 3px solid {{colors.error}}; padding-left: 6px; }
 #TokenLabel { color: {{colors.text_dim}}; }
 #ShowOriginalButton { background: transparent; border: none; color: {{colors.accent}}; padding: 0; }

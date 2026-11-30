@@ -54,6 +54,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ShowOriginalButton` | shows the English original |
 | `Composer`, `SendAsIsButton` | input area, send without translation |
 | `TranslationFailureBar` | "Translation lost protected text" bar in the composer |
+| `ComposerHint` | hint that blocks sending (unknown `@agent`, missing `#N` thread) |
 | `PermissionCard`, `AllowOnceButton`, `AllowChatButton`, `DenyButton` | permission request |
 | `PermissionTitle`, `PermissionResult` | card title, the decision shown after answering |
 | `BootSplash`, `SplashContinueButton` | boot splash |

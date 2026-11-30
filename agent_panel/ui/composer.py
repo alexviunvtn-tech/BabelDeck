@@ -1,5 +1,5 @@
 """Input line: Russian text -> (translation preview) -> English sent to the agent."""
-from typing import Literal
+from typing import Callable, Literal
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -18,10 +18,12 @@ class Composer(QWidget):
     send_requested = Signal(str, str)     # text_en, text_ru
     stop_requested = Signal()
 
-    def __init__(self, store: Store, theme: Theme):
+    def __init__(self, store: Store, theme: Theme, validate: Callable[[str], str | None] | None = None):
+        """validate(text_ru) returns a hint to show instead of sending, or None."""
         super().__init__()
         self.setObjectName("Composer")
         self._store = store
+        self._validate = validate
         self.mode: Mode = "edit_ru"
         self._original_ru = ""
 
@@ -61,6 +63,9 @@ class Composer(QWidget):
         bar.addWidget(self.send_original_button)
         bar.addWidget(self.edit_button)
         self.failure_bar.hide()
+        self.hint_label = QLabel()
+        self.hint_label.setObjectName("ComposerHint")
+        self.hint_label.hide()
 
         buttons = QVBoxLayout()
         for b in (self.send_button, self.send_as_is_button, self.stop_button):
@@ -70,12 +75,15 @@ class Composer(QWidget):
         row.addWidget(self.edit, 1)
         row.addLayout(buttons)
         lay = QVBoxLayout(self)
+        lay.addWidget(self.hint_label)
         lay.addWidget(self.failure_bar)
         lay.addLayout(row)
 
     def send(self) -> None:
         text = self.edit.toPlainText().strip()
         if self.mode == "translating" or not text:
+            return
+        if self._blocked(self._original_ru if self.mode == "review_en" else text):
             return
         if self.mode == "review_en":
             self._emit_send(text, self._original_ru)
@@ -89,7 +97,7 @@ class Composer(QWidget):
 
     def send_as_is(self) -> None:
         text = self.edit.toPlainText().strip()
-        if text and self.mode != "translating":
+        if text and self.mode != "translating" and not self._blocked(text):
             self._emit_send(text, text)
 
     def set_translation(self, text_en: str) -> None:
@@ -116,8 +124,15 @@ class Composer(QWidget):
         self.stop_button.setEnabled(busy)
 
     def _send_original(self) -> None:
-        self.failure_bar.hide()
-        self._emit_send(self._original_ru, self._original_ru)
+        if not self._blocked(self._original_ru):
+            self.failure_bar.hide()
+            self._emit_send(self._original_ru, self._original_ru)
+
+    def _blocked(self, text_ru: str) -> bool:
+        hint = self._validate(text_ru) if self._validate else None
+        self.hint_label.setText(hint or "")
+        self.hint_label.setVisible(bool(hint))
+        return bool(hint)
 
     def _emit_send(self, text_en: str, text_ru: str) -> None:
         self.edit.clear()

@@ -35,6 +35,12 @@ def parse_order(text: str) -> Order:
     return Order(agent, tuple(refs), text)
 
 
+def strip_mention(text_en: str) -> str:
+    """Drops the agent's name the translator kept as the first word ('@claude', 'Claude,'); else text as is."""
+    first, *rest = text_en.split(maxsplit=1) or [""]
+    return (rest[0] if rest else "") if first.lstrip("@").rstrip(",:;.!?").lower() in AGENT_ALIASES else text_en
+
+
 def check_refs(order: Order, store: Store, channel_id: int) -> None:
     for n in order.refs:
         try:

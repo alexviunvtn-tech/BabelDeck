@@ -1,0 +1,231 @@
+from pathlib import Path
+
+import pytest
+
+from agent_panel.agents.events import AgentFailed, PermissionAsked, TurnDone
+from agent_panel.store import Store
+from agent_panel.translate.worker import TranslationWorker
+from agent_panel.ui.theme import load_theme
+from agent_panel.workspace import Workspace
+from conftest import FakeTranslator
+from fakes import REPLY, FakeSession
+
+
+@pytest.fixture
+def env(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    store.set_setting("preview", "0")
+    worker = TranslationWorker(FakeTranslator())
+    worker.start()
+    sessions: list[FakeSession] = []
+    scripts = {"claude": REPLY, "agy": REPLY}
+    delay = {"value": 0.0}
+
+    def session_factory(chat, _store):
+        def make(chat_id, cwd, sid):
+            s = FakeSession(chat_id, cwd, sid, scripts[chat.agent], delay["value"])
+            sessions.append(s)
+            return s
+        return make
+
+    ws = Workspace(store, worker, load_theme("default"), session_factory=session_factory)
+    notes = []
+    ws.notify.connect(lambda title, body, chat_id: notes.append((title, chat_id)))
+    yield ws, store, sessions, scripts, notes, delay
+    ws.shutdown()
+    worker.shutdown()
+
+
+def channel(store, name="game"):
+    return store.add_channel(name, Path("."))
+
+
+def task_status(store, chat_id):
+    return store.task_for_chat(chat_id).status
+
+
+def test_post_without_mention_is_note(env):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    ws.post(ch.id, "just a note", "просто заметка")
+    assert [(f.kind, f.text_ru) for f in store.feed(ch.id)] == [("note", "просто заметка")]
+    assert store.chats(ch.id) == [] and store.tasks() == [] and sessions == []
+
+
+def test_post_with_mention_creates_thread_task_feed(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    opened = []
+    ws.thread_opened.connect(opened.append)
+    ws.post(ch.id, "@agy fix the wheel", "@agy почини колесо")
+    [chat] = store.chats(ch.id)
+    assert (chat.agent, chat.title) == ("agy", "почини колесо")
+    [task] = store.tasks()
+    assert (task.status, task.agent, task.chat_id, task.title) == ("working", "agy", chat.id, "почини колесо")
+    [order] = store.feed(ch.id)
+    assert (order.kind, order.chat_id) == ("order", chat.id)
+    assert sessions[0].sent == ["fix the wheel"]
+    assert opened == [chat.id]
+
+
+def test_post_strips_mention_from_english(env):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    ws.post(ch.id, "Claude, fix #wheel", "@claude почини")
+    ws.post(ch.id, "Fix it", "@claude почини")  # translator dropped the name: nothing to strip
+    assert [s.sent[0] for s in sessions] == ["fix #wheel", "Fix it"]
+
+
+def test_first_prompt_has_brief_and_refs(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    store.set_brief(ch.id, "Цели: машина")
+    old = store.add_chat(ch.id, "old", "agy")
+    store.add_message(old.id, "agent", text_en="Wheel is in Car.cpp")
+    ws.post(ch.id, f"@claude fix, see #{old.id}", f"@claude почини, см. #{old.id}")
+    [chat] = [c for c in store.chats(ch.id) if c.id != old.id]
+    first = sessions[0].sent[0]
+    assert first.startswith("Project brief:\n") and f"Context from thread #{old.id} (Antigravity):\nWheel is in Car.cpp" in first
+    assert first.endswith(f"Task:\nfix, see #{old.id}")
+    assert [m.text_en for m in store.messages(chat.id) if m.role == "user"] == [f"fix, see #{old.id}"]
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    ws.controller(chat.id).send_order("more", "ещё", ())
+    assert sessions[0].sent[1] == "more"
+
+
+def test_turn_done_moves_task_to_review_and_posts_summary(env, qtbot):
+    ws, store, sessions, scripts, notes, _ = env
+    ch = channel(store)
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [chat] = store.chats(ch.id)
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    summary = [f for f in store.feed(ch.id) if f.kind == "summary"]
+    assert [(f.chat_id, f.text_en) for f in summary] == [(chat.id, "done: fix")]
+    qtbot.waitUntil(lambda: [f.text_ru for f in store.feed(ch.id) if f.kind == "summary"] == ["[ru]done: fix"],
+                    timeout=3000)
+    assert (f"Ready for review — #{chat.id} почини", chat.id) in notes
+
+
+def test_summary_is_cut_to_300_chars(env, qtbot):
+    ws, store, sessions, scripts, *_ = env
+    from agent_panel.agents.events import AgentText
+    scripts["claude"] = [lambda c, t: AgentText(c, "x" * 1000), lambda c, t: TurnDone(c, None, None, None)]
+    ch = channel(store)
+    ws.post(ch.id, "@claude go", "@claude иди")
+    qtbot.waitUntil(lambda: any(f.kind == "summary" for f in store.feed(ch.id)), timeout=3000)
+    [s] = [f for f in store.feed(ch.id) if f.kind == "summary"]
+    assert s.text_en == "x" * 300
+    qtbot.waitUntil(lambda: [f.text_ru for f in store.feed(ch.id) if f.kind == "summary"] == ["[ru]" + "x" * 296],
+                    timeout=3000)
+
+
+def test_failure_moves_task_to_review_with_note(env, qtbot):
+    ws, store, sessions, scripts, notes, _ = env
+    scripts["claude"] = [lambda c, t: AgentFailed(c, "claude not found")]
+    ch = channel(store)
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [chat] = store.chats(ch.id)
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    assert store.task_for_chat(chat.id).note == "claude not found"
+    assert (f"Agent failed — #{chat.id} почини", chat.id) in notes
+
+
+def test_only_master_marks_done(env, qtbot):
+    ws, store, sessions, scripts, notes, delay = env
+    ch = channel(store)
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [chat] = store.chats(ch.id)
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    task = store.task_for_chat(chat.id)
+    ws.mark_done(task.id)
+    assert store.task(task.id).status == "done"
+    assert store.feed(ch.id)[-1].kind == "status" and store.feed(ch.id)[-1].text_ru == "✓ Done: почини"
+    # Done while the agent still works: the end of its turn does not take Done away
+    delay["value"] = 0.2
+    ws.post(ch.id, "@claude more", "@claude ещё")
+    other = store.chats(ch.id)[-1]
+    ws.mark_done(store.task_for_chat(other.id).id)
+    qtbot.waitUntil(lambda: any(f.kind == "summary" and f.chat_id == other.id for f in store.feed(ch.id)),
+                    timeout=3000)
+    assert task_status(store, other.id) == "done"
+
+
+def test_return_sends_comment_and_sets_working(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [chat] = store.chats(ch.id)
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    task = store.task_for_chat(chat.id)
+    store.update_task(task.id, note="old note")
+    ws.return_task(task.id, "redo the axle", "переделай ось")
+    got = store.task(task.id)
+    assert (got.status, got.note) == ("working", None)
+    assert sessions[0].sent[-1] == "redo the axle"
+    assert any(m.role == "user" and m.text_ru == "переделай ось" for m in store.messages(chat.id))
+    assert any(f.kind == "status" and f.text_ru == "↩ Returned: почини" for f in store.feed(ch.id))
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+
+
+def test_assign_todo_opens_thread(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    task = store.add_task(ch.id, "почини колесо")
+    chat_id = ws.assign(task.id, "agy")
+    chat = store.chat(chat_id)
+    assert (chat.agent, chat.channel_id) == ("agy", ch.id)
+    got = store.task(task.id)
+    assert (got.status, got.agent, got.chat_id) == ("working", "agy", chat_id)
+    assert any(f.kind == "order" and f.chat_id == chat_id for f in store.feed(ch.id))
+    qtbot.waitUntil(lambda: bool(sessions) and sessions[0].sent == ["[en]почини колесо"], timeout=3000)
+
+
+def test_activity_lists_permission_and_review(env, qtbot):
+    ws, store, sessions, scripts, notes, _ = env
+    scripts["agy"] = [lambda c, t: PermissionAsked(c, "r1", "Bash", "rm x"), "WAIT",
+                      lambda c, t: TurnDone(c, None, None, None)]
+    a, b = channel(store, "a"), channel(store, "b")
+    changes = []
+    ws.activity_changed.connect(lambda: changes.append(1))
+    ws.post(a.id, "@agy go", "@agy иди")
+    ws.post(b.id, "@claude go", "@claude иди")
+    [wait_chat], [review_chat] = store.chats(a.id), store.chats(b.id)
+    qtbot.waitUntil(lambda: len(ws.activity()) == 2, timeout=3000)
+    got = sorted((i.kind, i.channel_id, i.chat_id, i.title) for i in ws.activity())
+    assert got == [("permission", a.id, wait_chat.id, "иди"), ("review", b.id, review_chat.id, "иди")]
+    assert all(i.since for i in ws.activity())
+    assert changes
+    assert (f"Permission needed — #{wait_chat.id} иди", wait_chat.id) in notes
+
+
+def test_other_agent_mention_inside_thread_blocked(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [chat] = store.chats(ch.id)
+    qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
+    ctrl = ws.controller(chat.id)
+    ctrl.composer.edit.setPlainText("@agy сделай")
+    ctrl.composer.send_button.click()
+    assert not ctrl.composer.hint_label.isHidden()
+    assert ctrl.composer.hint_label.text() == ("This thread belongs to Claude Code. "
+                                               "Mention @agy in the channel to start a new thread.")
+    assert ctrl.composer.edit.toPlainText() == "@agy сделай"
+    assert sessions[0].sent == ["fix"]
+    ctrl.composer.edit.setPlainText("#999 глянь")
+    ctrl.composer.send_button.click()
+    assert ctrl.composer.hint_label.text() == "Thread #999 not found"
+    ctrl.composer.edit.setPlainText("@claude ещё")  # its own agent is fine, the mention is dropped
+    ctrl.composer.send_button.click()
+    qtbot.waitUntil(lambda: len(sessions[0].sent) == 2, timeout=3000)
+    assert ctrl.composer.hint_label.isHidden()
+
+
+def test_assign_then_delete_before_translation_is_quiet(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = channel(store)
+    task = store.add_task(ch.id, "почини")
+    chat_id = ws.assign(task.id, "claude")
+    ws.delete_thread(chat_id)
+    qtbot.wait(200)  # the translation comes back for a thread that is gone
+    assert sessions == [] and store.chats(ch.id, include_archived=True) == []

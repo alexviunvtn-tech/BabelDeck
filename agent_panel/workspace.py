@@ -1,0 +1,211 @@
+"""Coordinator of a project's team: thread controllers, task rules, Activity and notifications."""
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable, Literal
+
+from PySide6.QtCore import QObject, Signal
+
+from agent_panel.app import ChatController, SessionFactory, session_factory as default_session_factory
+from agent_panel.orders import check_refs, parse_order, strip_mention
+from agent_panel.store import Agent, Chat, Store
+from agent_panel.translate.worker import TranslationWorker
+from agent_panel.ui.theme import Theme
+
+SUMMARY_CHARS = 300
+
+
+@dataclass(frozen=True)
+class ActivityItem:
+    kind: Literal["permission", "review"]
+    channel_id: int
+    chat_id: int
+    title: str
+    since: str
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")  # same form as SQLite datetime('now')
+
+
+class Workspace(QObject):
+    activity_changed = Signal()
+    thread_opened = Signal(int)  # chat_id
+    notify = Signal(str, str, int)  # title, body, chat_id
+
+    def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
+                 session_factory: Callable[[Chat, Store], SessionFactory] = default_session_factory):
+        super().__init__()
+        self._store, self._worker, self._theme, self._factory = store, worker, theme, session_factory
+        self._controllers: dict[int, ChatController] = {}
+        self._waiting: dict[int, str] = {}  # chat_id -> since, threads that wait for a permission answer
+        self._summaries: dict[int, int] = {}  # agent message id -> feed item id, to add the Russian text later
+        self._jobs: dict[str, Callable[[str | None], None]] = {}  # translation job -> callback(result or None)
+        self._n = 0
+        worker.done.connect(self._on_translated)
+        worker.failed.connect(lambda job, _error: self._on_translated(job, None))
+
+    # ------------------------------------------------------------ threads
+
+    def controller(self, chat_id: int) -> ChatController:
+        if chat_id not in self._controllers:
+            chat = self._store.chat(chat_id)
+            ctrl = ChatController(chat, self._store.channel(chat.channel_id), self._store, self._worker,
+                                  self._factory(chat, self._store), self._theme)
+            ctrl.order_sent.connect(self._on_order_sent)
+            ctrl.turn_finished.connect(self._on_turn_finished)
+            ctrl.turn_failed.connect(self._on_turn_failed)
+            ctrl.permission_waiting.connect(self._on_permission_waiting)
+            ctrl.message_translated.connect(self._on_message_translated)
+            self._controllers[chat_id] = ctrl
+        return self._controllers[chat_id]
+
+    def post(self, channel_id: int, text_en: str, text_ru: str) -> None:
+        """A channel message. '@agent' first opens a thread with a task; anything else is a note.
+        The agent and '#N' refs come from the Russian original only: the translator may mangle them."""
+        order = parse_order(text_ru)
+        if order.agent is None:
+            self._store.add_feed(channel_id, "note", text_ru=text_ru, text_en=text_en)
+            return
+        check_refs(order, self._store, channel_id)
+        chat = self._open(channel_id, order.agent, order.body, text_ru, text_en)
+        self.controller(chat.id).send_order(strip_mention(text_en), order.body, order.refs)
+
+    def _open(self, channel_id: int, agent: Agent, body_ru: str, text_ru: str, text_en: str | None,
+              task_id: int | None = None) -> Chat:
+        chat = self._store.add_chat(channel_id, body_ru[:60] or "thread", agent)
+        if task_id is None:
+            self._store.add_task(channel_id, body_ru[:80], agent, chat.id, "working")
+        else:
+            self._store.update_task(task_id, agent=agent, chat_id=chat.id, status="working")
+        self._store.add_feed(channel_id, "order", chat.id, text_ru=text_ru, text_en=text_en)
+        self.thread_opened.emit(chat.id)
+        self.activity_changed.emit()
+        return chat
+
+    def close_thread(self, chat_id: int) -> None:
+        ctrl = self._controllers.pop(chat_id, None)
+        if ctrl is not None:
+            for sig, slot in ((ctrl.order_sent, self._on_order_sent), (ctrl.turn_finished, self._on_turn_finished),
+                              (ctrl.turn_failed, self._on_turn_failed),
+                              (ctrl.permission_waiting, self._on_permission_waiting),
+                              (ctrl.message_translated, self._on_message_translated)):
+                sig.disconnect(slot)
+            ctrl.close()
+        if self._waiting.pop(chat_id, None) is not None:
+            self.activity_changed.emit()
+
+    def delete_thread(self, chat_id: int) -> None:
+        self.close_thread(chat_id)
+        self._store.delete_chat(chat_id)
+        self.activity_changed.emit()
+
+    def delete_channel(self, channel_id: int) -> None:
+        for chat in self._store.chats(channel_id, include_archived=True):
+            self.close_thread(chat.id)
+        self._store.delete_channel(channel_id)
+        self.activity_changed.emit()
+
+    def shutdown(self) -> None:
+        for chat_id in list(self._controllers):
+            self.close_thread(chat_id)
+
+    # ------------------------------------------------------------ tasks (Done and Return are Master's only)
+
+    def mark_done(self, task_id: int) -> None:
+        task = self._store.task(task_id)
+        self._store.update_task(task_id, status="done")
+        self._store.add_feed(task.channel_id, "status", task.chat_id, text_ru=f"✓ Done: {task.title}",
+                             text_en=f"✓ Done: {task.title}")
+        self.activity_changed.emit()
+
+    def return_task(self, task_id: int, comment_en: str, comment_ru: str) -> None:
+        task = self._store.task(task_id)
+        self._store.update_task(task_id, status="working", note=None)
+        self._store.add_feed(task.channel_id, "status", task.chat_id, text_ru=f"↩ Returned: {task.title}",
+                             text_en=f"↩ Returned: {task.title}")
+        self.controller(task.chat_id).send_order(comment_en, comment_ru, ())
+        self.activity_changed.emit()
+
+    def assign(self, task_id: int, agent: Agent) -> int:
+        """A todo task gets a new thread; its title is the order, sent in English once translated."""
+        task = self._store.task(task_id)
+        chat = self._open(task.channel_id, agent, task.title, task.title, None, task_id)
+        self._translate(task.title, lambda en: self._send_if_alive(chat.id, en or task.title, task.title))
+        return chat.id
+
+    def _send_if_alive(self, chat_id: int, body_en: str, body_ru: str) -> None:
+        if self._store.chat_exists(chat_id):  # deleted while the order was being translated
+            self.controller(chat_id).send_order(body_en, body_ru, ())
+
+    def activity(self) -> list[ActivityItem]:
+        items = []
+        for chat_id, since in self._waiting.items():
+            chat = self._store.chat(chat_id)
+            items.append(ActivityItem("permission", chat.channel_id, chat_id, self._title(chat_id), since))
+        for t in self._store.tasks(status="needs_review"):
+            if t.chat_id is not None:
+                items.append(ActivityItem("review", t.channel_id, t.chat_id, t.title, t.updated_at))
+        return items
+
+    # ------------------------------------------------------------ controller signals
+
+    def _title(self, chat_id: int) -> str:
+        task = self._store.task_for_chat(chat_id)
+        return task.title if task else self._store.chat(chat_id).title
+
+    def _set_task(self, chat_id: int, **fields) -> None:
+        task = self._store.task_for_chat(chat_id)
+        if task is not None and task.status != "done":
+            self._store.update_task(task.id, **fields)
+
+    def _on_order_sent(self, chat_id: int) -> None:
+        task = self._store.task_for_chat(chat_id)
+        if task is not None and task.status != "working":
+            self._store.update_task(task.id, status="working")  # Master wrote again: the task is back in work
+            self.activity_changed.emit()
+
+    def _on_turn_finished(self, chat_id: int, reply_id: int | None) -> None:
+        self._set_task(chat_id, status="needs_review")
+        if reply_id is not None:
+            m = self._store.message(reply_id)
+            item = self._store.add_feed(self._store.chat(chat_id).channel_id, "summary", chat_id,
+                                        text_ru=(m.text_ru or "")[:SUMMARY_CHARS] or None,
+                                        text_en=(m.text_en or "")[:SUMMARY_CHARS])
+            if not m.text_ru:
+                self._summaries[reply_id] = item.id
+        self.notify.emit(f"Ready for review — #{chat_id} {self._title(chat_id)}", self._channel_name(chat_id), chat_id)
+        self.activity_changed.emit()
+
+    def _on_turn_failed(self, chat_id: int, message: str) -> None:
+        self._set_task(chat_id, status="needs_review", note=message)
+        self.notify.emit(f"Agent failed — #{chat_id} {self._title(chat_id)}", message, chat_id)
+        self.activity_changed.emit()
+
+    def _on_permission_waiting(self, chat_id: int, waiting: bool) -> None:
+        if waiting:
+            self._waiting[chat_id] = _now()
+            self.notify.emit(f"Permission needed — #{chat_id} {self._title(chat_id)}", self._channel_name(chat_id),
+                             chat_id)
+        else:
+            self._waiting.pop(chat_id, None)
+        self.activity_changed.emit()
+
+    def _on_message_translated(self, message_id: int, text_ru: str) -> None:
+        if message_id in self._summaries:
+            self._store.update_feed(self._summaries.pop(message_id), text_ru=text_ru[:SUMMARY_CHARS])
+
+    def _channel_name(self, chat_id: int) -> str:
+        return "# " + self._store.channel(self._store.chat(chat_id).channel_id).name
+
+    # ------------------------------------------------------------ own translations
+
+    def _translate(self, text_ru: str, then: Callable[[str | None], None], kind: str = "ws") -> None:
+        self._n += 1
+        job = f"{kind}:{self._n}"
+        self._jobs[job] = then
+        self._worker.submit(job, text_ru, "ru", "en")
+
+    def _on_translated(self, job: str, result: str | None) -> None:
+        then = self._jobs.pop(job, None)
+        if then is not None:
+            then(result)

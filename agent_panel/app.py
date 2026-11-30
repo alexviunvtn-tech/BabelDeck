@@ -1,4 +1,4 @@
-"""Wiring: one ChatController per open chat, one shared translation worker, the main window."""
+"""Wiring: one ChatController per open thread, one shared translation worker, the main window."""
 import sys
 from pathlib import Path
 from typing import Callable
@@ -10,6 +10,8 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from agent_panel.agents.base import AgentSession
 from agent_panel.agents.events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse,
                                        TurnDone)
+from agent_panel.orders import (AGENT_LABELS, OrderError, build_prompt, check_refs, parse_order, strip_mention,
+                                thread_summary_en)
 from agent_panel.store import Channel, Chat, Store
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.chat_view import ChatView
@@ -18,14 +20,22 @@ from agent_panel.ui.permission_card import PermissionCard
 from agent_panel.ui.theme import Theme
 
 SessionFactory = Callable[[int, Path, str | None], AgentSession]
+BriefSource = Callable[[], tuple[str | None, bool]]  # (brief text for the agent, ready)
 
 
 class ChatController(QObject):
     status_changed = Signal(int, str)  # chat_id, idle | working | needs_permission | new
+    order_sent = Signal(int)  # chat_id: Master wrote to the thread
+    turn_finished = Signal(int, object)  # chat_id, last agent message id of the turn or None
+    turn_failed = Signal(int, str)  # chat_id, error text
+    permission_waiting = Signal(int, bool)  # chat_id, waiting
+    message_translated = Signal(int, str)  # message_id, text_ru
 
     def __init__(self, chat: Chat, channel: Channel, store: Store, worker: TranslationWorker,
-                 session_factory: SessionFactory, theme: Theme):
+                 session_factory: SessionFactory, theme: Theme, brief: BriefSource | None = None):
         super().__init__()
+        self._brief = brief or (lambda: (store.channel(chat.channel_id).brief_ru or None, True))
+        self._closed = False
         self.chat, self.channel = chat, channel
         self._store, self._worker, self._factory = store, worker, session_factory
         self._session: AgentSession | None = None
@@ -38,7 +48,7 @@ class ChatController(QObject):
         self._status = "idle"
 
         self.view = ChatView(theme)
-        self.composer = Composer(store, theme)
+        self.composer = Composer(store, theme, validate=self.validate)
         self.widget = QWidget()
         self.widget.setObjectName("ChatPage")
         lay = QVBoxLayout(self.widget)
@@ -62,8 +72,36 @@ class ChatController(QObject):
             self._set_status("idle")
 
     def close(self) -> None:
+        """Ends the session; events and translations that arrive later are dropped."""
+        if self._closed:
+            return
+        self._closed = True
+        self._worker.done.disconnect(self._on_translated)
+        self._worker.failed.disconnect(self._on_translation_failed)
         if self._session is not None:
+            self._session.event.disconnect(self._on_event)
             self._session.close()
+
+    def validate(self, text_ru: str) -> str | None:
+        """A hint that blocks sending from this thread's composer, or None."""
+        try:
+            order = parse_order(text_ru)
+            if order.agent is not None and order.agent != self.chat.agent:
+                return (f"This thread belongs to {AGENT_LABELS[self.chat.agent]}. "
+                        f"Mention @{order.agent} in the channel to start a new thread.")
+            check_refs(order, self._store, self.chat.channel_id)
+        except OrderError as e:
+            return str(e)
+        return None
+
+    def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...]) -> None:
+        """The thread's first message carries the project brief; '#N' refs add those threads' results."""
+        first = not any(m.role == "user" for m in self._store.messages(self.chat.id))
+        self.view.append(self._store.add_message(self.chat.id, "user", text_ru=body_ru, text_en=body_en))
+        self.order_sent.emit(self.chat.id)
+        context = [(n, AGENT_LABELS[self._store.chat(n).agent], thread_summary_en(self._store, n)) for n in refs]
+        brief = self._brief()[0] if first else None
+        self._dispatch(build_prompt(body_en, brief, context))
 
     # ------------------------------------------------------------ composer side
 
@@ -74,7 +112,10 @@ class ChatController(QObject):
         self._worker.submit(job, text_ru, "ru", "en")
 
     def _send(self, text_en: str, text_ru: str) -> None:
-        self.view.append(self._store.add_message(self.chat.id, "user", text_ru=text_ru, text_en=text_en))
+        order = parse_order(text_ru)  # the composer already ran validate()
+        self.send_order(strip_mention(text_en) if order.agent else text_en, order.body, order.refs)
+
+    def _dispatch(self, prompt_en: str) -> None:
         if self._session is None:
             sid = self._store.chat(self.chat.id).agent_session_id
             self._session = self._factory(self.chat.id, self.channel.path, sid)
@@ -82,7 +123,7 @@ class ChatController(QObject):
             self._session.event.connect(self._on_event)
         self.composer.set_busy(True)  # before send(): a failing send reports at once and sets idle
         self._set_status("working")
-        self._session.send(text_en)
+        self._session.send(prompt_en)
 
     def _stop(self) -> None:
         if self._session is not None:
@@ -91,7 +132,7 @@ class ChatController(QObject):
     # ------------------------------------------------------------ translation results
 
     def _on_translated(self, job: str, result: str) -> None:
-        if job not in self._jobs:
+        if self._closed or job not in self._jobs:
             return  # another chat's job
         message_id = self._jobs.pop(job)
         if message_id is None:
@@ -99,9 +140,10 @@ class ChatController(QObject):
         else:
             self._store.update_message(message_id, text_ru=result)
             self.view.update_message(self._store.message(message_id))
+            self.message_translated.emit(message_id, result)
 
     def _on_translation_failed(self, job: str, error: str) -> None:
-        if job not in self._jobs:
+        if self._closed or job not in self._jobs:
             return
         if self._jobs.pop(job) is None:
             self.composer.translation_failed(error)
@@ -111,6 +153,8 @@ class ChatController(QObject):
     # ------------------------------------------------------------ agent events
 
     def _on_event(self, e) -> None:
+        if self._closed:
+            return  # queued before close(): the thread may be gone from the store
         if isinstance(e, SessionStarted):
             self._store.set_session_id(self.chat.id, e.session_id)  # at once: survives a crash mid-turn
             self._resuming = False
@@ -128,6 +172,8 @@ class ChatController(QObject):
             self._cards[e.request_id] = card
             self.view.append_widget(card)
             self._set_status("needs_permission")
+            if len(self._cards) == 1:
+                self.permission_waiting.emit(self.chat.id, True)
         elif isinstance(e, Notice):
             self._add("notice", e.text_en)
         elif isinstance(e, AgentFailed):
@@ -137,23 +183,28 @@ class ChatController(QObject):
                                     "for a fresh session.")
             self._last_agent = None  # a later turn's tokens must not land on this turn's reply
             self._turn_over()
+            self.turn_failed.emit(self.chat.id, e.message)
         elif isinstance(e, TurnDone):
             if self._last_agent is not None and (e.tokens_in is not None or e.tokens_out is not None):
                 self._store.update_message(self._last_agent, tokens_in=e.tokens_in, tokens_out=e.tokens_out)
                 self.view.update_message(self._store.message(self._last_agent))
-            self._last_agent = None
+            reply, self._last_agent = self._last_agent, None
             self._turn_over()
+            self.turn_finished.emit(self.chat.id, reply)
 
     def _on_decided(self, request_id: str, decision: str) -> None:
         self._cards.pop(request_id, None)
         self._session.answer_permission(request_id, decision)
         if not self._cards:
             self._set_status("working")
+            self.permission_waiting.emit(self.chat.id, False)
 
     def _turn_over(self) -> None:
         for card in self._cards.values():  # the turn ended without an answer: the agent got no permission
             card.lock("deny")
-        self._cards.clear()
+        if self._cards:
+            self._cards.clear()
+            self.permission_waiting.emit(self.chat.id, False)
         busy = self._session is not None and self._session.busy
         self.composer.set_busy(busy)
         self._set_status("working" if busy else "idle" if self._active else "new")

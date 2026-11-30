@@ -216,6 +216,9 @@ class Store:
         [row] = self._q(f"SELECT {_CHAT_COLS} FROM chats WHERE id = ?", (chat_id,))
         return _chat(row)
 
+    def chat_exists(self, chat_id: int) -> bool:
+        return bool(self._q("SELECT 1 FROM chats WHERE id = ?", (chat_id,)))
+
     def chats(self, channel_id: int, include_archived: bool = False) -> list[Chat]:
         where = "" if include_archived else "AND archived = 0"
         rows = self._q(f"SELECT {_CHAT_COLS} FROM chats WHERE channel_id = ? {where} ORDER BY id", (channel_id,))

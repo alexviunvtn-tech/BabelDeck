@@ -254,7 +254,7 @@ class Workspace(QObject):
 ```
 - Правила задач (в `Workspace`, по сигналам контроллеров): `turn_finished` → задача `needs_review`, если не `done`, плюс `add_feed("summary", chat_id, text_ru/en = первые 300 символов последнего ответа)` (русский текст дописывается, когда переводчик вернёт перевод); `turn_failed` → `needs_review`, `note=message`; новое сообщение Master в треде → `working`; `permission_waiting` → обновить Activity. Каждое изменение → `activity_changed`, а для `needs_review`, разрешения и ошибки → `notify`.
 
-- [ ] **Step 1: Тесты** (`FakeSession` из `test_controller.py` вынести в `tests/fakes.py`):
+- [x] **Step 1: Тесты** (`FakeSession` из `test_controller.py` вынести в `tests/fakes.py`):
   - `test_post_without_mention_is_note` — ни тредов, ни задач;
   - `test_post_with_mention_creates_thread_task_feed` — тред `agy`, задача `working`, запись `order`, сессии ушёл промпт;
   - `test_first_prompt_has_brief_and_refs` — в `FakeSession.sent[0]` есть `Project brief:` и `Context from thread #`; во втором сообщении брифа нет;
@@ -265,8 +265,8 @@ class Workspace(QObject):
   - `test_assign_todo_opens_thread`;
   - `test_activity_lists_permission_and_review` — тред ждёт разрешения + задача в review в другом канале → 2 элемента;
   - `test_other_agent_mention_inside_thread_blocked`.
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS** (весь набор, включая переписанный `test_controller.py`).
-- [ ] **Step 5: Commit** `feat: workspace — threads, tasks, activity`.
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS** (весь набор, включая переписанный `test_controller.py`).
+- [x] **Step 5: Commit** `feat: workspace — threads, tasks, activity`.
 
 ### Task B3: Перевод брифа с кэшем
 
