@@ -377,8 +377,8 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
   - `MainWindow(QMainWindow)` — слева `ChannelList`, справа стек чатов; меню `File > New channel`, `Settings`; `Ctrl+Shift+R` — перезагрузка темы.
 - objectName: `ChannelList`, `ChannelItem`, `ChatItem`, `StatusBadge`, `NewChannelDialog`, `SettingsDialog`.
 
-- [ ] **Step 1: Тесты (pytest-qt, offscreen):** `test_channels_render_from_store`, `test_channel_badge_priority` (у одного чата `working`, у другого `needs_permission` → у канала `needs_permission`), `test_selecting_chat_emits_signal`.
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS. Step 5: Commit** `feat: main window and channel list`.
+- [x] **Step 1: Тесты (pytest-qt, offscreen):** `test_channels_render_from_store`, `test_channel_badge_priority` (у одного чата `working`, у другого `needs_permission` → у канала `needs_permission`), `test_selecting_chat_emits_signal`.
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS. Step 5: Commit** `feat: main window and channel list`.
 
 ### Task 2.3: Лента чата и поле ввода с превью
 

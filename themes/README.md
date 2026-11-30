@@ -40,7 +40,10 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | objectName | Element |
 |---|---|
 | `ChannelList` | left panel with channels and chats |
-| `ChannelItem`, `ChatItem` | rows in the channel list |
+| `ChannelListTitle` | "CHANNELS" title |
+| `ChannelItem`, `ChatItem`, `NewChatItem` | rows in the channel list |
+| `ChannelName`, `ChatName`, `NewChatName` | text in those rows |
+| `EmptyHint` | hint shown when no chat is open |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewChannelDialog`, `SettingsDialog` | dialogs |
 | `ChatView` | message feed |
