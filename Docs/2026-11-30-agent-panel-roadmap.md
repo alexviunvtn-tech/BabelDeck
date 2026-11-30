@@ -432,7 +432,7 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
   - `test_message_while_busy_is_queued` — второй `send` во время хода выполняется после `TurnDone`.
 - [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
 - [ ] **Step 5: [Windows]** `python -m agent_panel` (пока без заставки): создать канал `E:\Slack\.probe` с Claude Code, второй — с Antigravity; отправить в оба по сообщению одновременно; оба отвечают по-русски, `Show original` показывает английский, `Ctrl+Shift+R` применяет правку цвета в `theme.json`.
-- [ ] **Step 6: Commit** `feat: wire chats, parallel sessions`.
+- [x] **Step 6: Commit** `feat: wire chats, parallel sessions`.
 
 ---
 
@@ -468,7 +468,7 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
 - [x] **Step 1: Тесты:** `test_ok_checks_finish_and_close` (фейковые проверки → `finished(True)`), `test_fail_keeps_splash_with_continue`, `test_escape_skips`, `test_uses_theme_colors` (подменённый `glow_color` попадает в отрисовку: рендер в `QImage` и проверка, что пиксель цвета свечения присутствует).
 - [x] **Step 2–4: FAIL → реализовать → PASS.**
 - [ ] **Step 5: [Windows]** запуск `python -m agent_panel`: заставка плавная (без рывков на GL65), лог показывает реальные версии `claude` и `agy`, при переименованной папке `models` видна строка `[FAIL]` и кнопка `Continue`. Master смотрит и даёт добро на вид.
-- [ ] **Step 6: Commit** `feat: high-tech boot splash`.
+- [x] **Step 6: Commit** `feat: high-tech boot splash`.
 
 ---
 
@@ -479,10 +479,10 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
 **Files:**
 - Create: `README.md`, `tests/test_security_rules.py`
 
-- [ ] **Step 1: Тест `test_security_rules`:** в исходниках `agent_panel/` нет `import socket`, `http.server`, `urllib.request`, `requests`, `shell=True`, `dangerously-skip-permissions`, `bypassPermissions`, `settings.json` (кроме строки в комментарии README).
-- [ ] **Step 2: PASS** (если FAIL — исправить код, не тест).
-- [ ] **Step 3: README:** установка (Task 0.1 Step 5), конвертация моделей, запуск, как сделать свою тему (ссылка на `themes/README.md`), безопасность: что пульт делает и не делает; предупреждение про запуск без `--bare` (хуки и `.mcp.json` проекта подгружаются — добавлять в каналы только свои проекты).
-- [ ] **Step 4: Commit** `docs: readme and security rules test`.
+- [x] **Step 1: Тест `test_security_rules`:** в исходниках `agent_panel/` нет `import socket`, `http.server`, `urllib.request`, `requests`, `shell=True`, `dangerously-skip-permissions`, `bypassPermissions`, `settings.json` (кроме строки в комментарии README).
+- [x] **Step 2: PASS** (если FAIL — исправить код, не тест).
+- [x] **Step 3: README:** установка (Task 0.1 Step 5), конвертация моделей, запуск, как сделать свою тему (ссылка на `themes/README.md`), безопасность: что пульт делает и не делает; предупреждение про запуск без `--bare` (хуки и `.mcp.json` проекта подгружаются — добавлять в каналы только свои проекты).
+- [x] **Step 4: Commit** `docs: readme and security rules test`.
 
 ### Task 4.2: Замер экономии токенов — [Windows]
 
