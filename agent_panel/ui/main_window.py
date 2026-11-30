@@ -11,6 +11,7 @@ from .brief_editor import BriefEditor
 from .channel_view import ChannelView
 from .dialogs import NewChannelDialog, SettingsDialog
 from .sidebar import Sidebar
+from .tasks_panel import TasksPanel
 from .theme import Theme, apply_theme, load_theme
 from .thread_pane import ThreadPane
 
@@ -72,6 +73,7 @@ class MainWindow(QMainWindow):
             view = ChannelView(channel_id, self.store, self.workspace, self.theme)
             view.thread_requested.connect(self.open_thread)
             view.brief_requested.connect(self.open_brief)
+            view.tasks_requested.connect(self.open_tasks)
             self._channel_views[channel_id] = view
             self.center.addWidget(view)
         self.center.setCurrentWidget(self._channel_views[channel_id])
@@ -82,6 +84,13 @@ class MainWindow(QMainWindow):
     def open_brief(self, channel_id: int) -> None:
         self._open_dialog(("brief", channel_id),
                           lambda: BriefEditor(channel_id, self.store, self.workspace, self.theme, self))
+
+    def open_tasks(self, channel_id: int) -> None:
+        def make():
+            panel = TasksPanel(channel_id, self.store, self.workspace, self.theme, self)
+            panel.thread_requested.connect(self.open_thread)
+            return panel
+        self._open_dialog(("tasks", channel_id), make)
 
     def _open_dialog(self, key: tuple[str, int], make) -> None:
         dialog = self._dialogs.get(key)

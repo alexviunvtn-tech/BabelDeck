@@ -133,6 +133,15 @@ class Workspace(QObject):
         self.controller(task.chat_id).send_order(comment_en, comment_ru, ())
         self.activity_changed.emit()
 
+    def return_with_comment(self, task_id: int, comment_ru: str) -> None:
+        """Return from the UI: the Russian comment is translated first (sent in Russian if that fails)."""
+        task = self._store.task(task_id)
+        self.translate(comment_ru, lambda en: self._return_if_alive(task.id, task.chat_id, en or comment_ru, comment_ru))
+
+    def _return_if_alive(self, task_id: int, chat_id: int, comment_en: str, comment_ru: str) -> None:
+        if self._store.chat_exists(chat_id):  # deleted while the comment was being translated
+            self.return_task(task_id, comment_en, comment_ru)
+
     def assign(self, task_id: int, agent: Agent) -> int:
         """A todo task gets a new thread; its title is the order, sent in English once translated."""
         task = self._store.task(task_id)

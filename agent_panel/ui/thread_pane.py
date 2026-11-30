@@ -94,8 +94,4 @@ class ThreadPane(QWidget):
         task = self._store.task_for_chat(self.chat_id)
         comment = self.ask_comment() if task is not None else None
         if comment:
-            self._ws.translate(comment, lambda en: self._send_return(task.id, en or comment, comment))
-
-    def _send_return(self, task_id: int, comment_en: str, comment_ru: str) -> None:
-        if self._store.chat_exists(self.chat_id):  # deleted while the comment was being translated
-            self._ws.return_task(task_id, comment_en, comment_ru)
+            self._ws.return_with_comment(task.id, comment)

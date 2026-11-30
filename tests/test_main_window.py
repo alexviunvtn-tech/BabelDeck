@@ -128,3 +128,18 @@ def test_brief_editor_reopens_after_close(env, qtbot):
     qtbot.wait(50)
     w.open_brief(ch.id)
     assert len([d for d in w.findChildren(BriefEditor) if d.isVisible()]) == 1
+
+
+def test_tasks_button_opens_panel_and_threads(env, qtbot):
+    from agent_panel.ui.tasks_panel import TasksPanel
+    w, store, ws, ch, (a, b, c) = env
+    store.add_task(ch.id, "x", "claude", b.id, "working")
+    w.show_channel(ch.id)
+    view = w.channel_view(ch.id)
+    view.header.tasks_button.click()
+    [panel] = [d for d in w.findChildren(TasksPanel) if d.isVisible()]
+    panel.thread_requested.emit(b.id)
+    assert w.pane_ids() == [b.id]
+    panel.ask_title = lambda: "новая"
+    panel.add_button.click()
+    assert view.header.tasks_button.text() == "Tasks (2)"  # the channel header follows the panel

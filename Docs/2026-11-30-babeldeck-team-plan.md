@@ -368,8 +368,8 @@ class Workspace(QObject):
 **Interfaces:**
 - Produces: `TasksPanel(QDialog)` (objectName `TasksPanel`, немодальный): таблица `TasksTable` (статус-значок, заголовок, исполнитель, обновлено), фильтр по статусу (`TaskFilter`), кнопки `Add task` (todo без исполнителя), `Assign…` (выбор агента → `workspace.assign`), `Open thread`, `Done`, `Return…`, `Delete`. Кнопки активны по статусу выбранной строки. Двойной клик → `thread_requested(chat_id)`.
 
-- [ ] **Step 1: Тесты:** `test_lists_channel_tasks_with_status`; `test_add_task_creates_todo`; `test_assign_opens_thread`; `test_buttons_follow_status` (`Done` только у `needs_review`, `Assign…` только у `todo`); `test_filter_by_status`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): tasks panel`.
+- [x] **Step 1: Тесты:** `test_lists_channel_tasks_with_status`; `test_add_task_creates_todo`; `test_assign_opens_thread`; `test_buttons_follow_status` (`Done` только у `needs_review`, `Assign…` только у `todo`); `test_filter_by_status`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): tasks panel`.
 
 ### Task C6: Закладки
 
