@@ -98,7 +98,7 @@ E:\Slack\
 **Interfaces:**
 - Produces: `paths.APP_ROOT: Path` (папка с `pyproject.toml`), `paths.DATA_DIR: Path` (`%APPDATA%\AgentPanel`, переопределяется env `AGENT_PANEL_DATA`), `paths.MODELS_DIR = APP_ROOT / "models"`, `paths.THEMES_DIR = APP_ROOT / "themes"`, `paths.ensure_dirs() -> None`.
 
-- [ ] **Step 1: Тест**
+- [x] **Step 1: Тест**
 
 ```python
 def test_data_dir_override(tmp_path, monkeypatch):
@@ -109,11 +109,11 @@ def test_data_dir_override(tmp_path, monkeypatch):
     assert (p.APP_ROOT / "pyproject.toml").exists()
 ```
 
-- [ ] **Step 2: Прогнать — FAIL** (`pytest tests/test_paths.py -v`, модуля нет).
-- [ ] **Step 3: Реализовать `paths.py`, `pyproject.toml`** (зависимости из Global Constraints, `[project.optional-dependencies] dev = ["pytest", "pytest-qt"]`), `.gitignore` (`models/`, `.venv/`, `__pycache__/`), `__main__.py` (пока `print("Agent Panel")`).
-- [ ] **Step 4: Прогнать — PASS.**
-- [ ] **Step 5: [Windows]** `cd E:\Slack && git init && py -3.12 -m venv .venv && .venv\Scripts\pip install -e .[dev]` — ставится без ошибок.
-- [ ] **Step 6: Commit** `chore: project skeleton`.
+- [x] **Step 2: Прогнать — FAIL** (`pytest tests/test_paths.py -v`, модуля нет).
+- [x] **Step 3: Реализовать `paths.py`, `pyproject.toml`** (зависимости из Global Constraints, `[project.optional-dependencies] dev = ["pytest", "pytest-qt"]`), `.gitignore` (`models/`, `.venv/`, `__pycache__/`), `__main__.py` (пока `print("Agent Panel")`).
+- [x] **Step 4: Прогнать — PASS.**
+- [x] **Step 5: [Windows]** `cd E:\Slack && git init && py -3.12 -m venv .venv && .venv\Scripts\pip install -e .[dev]` — ставится без ошибок.
+- [x] **Step 6: Commit** `chore: project skeleton`.
 
 ### Task 0.2: Конвертация и проверка моделей
 
@@ -124,7 +124,7 @@ def test_data_dir_override(tmp_path, monkeypatch):
 - Produces: `verify_models(models_dir: Path) -> None` — читает `models_dir/"manifest.json"` (`{"files": {"<relpath>": "<sha256>"}}`), бросает `ModelIntegrityError(path)` при отсутствии файла или несовпадении хэша.
 - `tools/convert_models.py`: конвертирует `Helsinki-NLP/opus-mt-ru-en` и `Helsinki-NLP/opus-mt-en-ru` через `ctranslate2.converters.TransformersConverter` с `quantization="int8"` в `models/opus-mt-ru-en`, `models/opus-mt-en-ru`, копирует `source.spm`/`target.spm`, пишет `manifest.json`.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```python
 def test_verify_ok(tmp_path): make_models(tmp_path); verify_models(tmp_path)  # no raise
@@ -136,9 +136,9 @@ def test_verify_missing_manifest(tmp_path):
 ```
 (`make_models` — хелпер в тесте: пишет файл и правильный manifest.)
 
-- [ ] **Step 2: FAIL. Step 3: реализовать `verify_models` (hashlib.sha256, чтение кусками по 1 МБ). Step 4: PASS.**
+- [x] **Step 2: FAIL. Step 3: реализовать `verify_models` (hashlib.sha256, чтение кусками по 1 МБ). Step 4: PASS.**
 - [ ] **Step 5: [Windows]** в отдельном venv `tools\.venv-convert` (`pip install ctranslate2 transformers torch sentencepiece`) выполнить `python tools/convert_models.py`. Ожидается: появились `models\opus-mt-*`, `manifest.json`, и `python -c "from agent_panel.translate.engine import verify_models; from agent_panel.paths import MODELS_DIR; verify_models(MODELS_DIR)"` молчит.
-- [ ] **Step 6: Commit** `feat: model conversion and integrity check`.
+- [x] **Step 6: Commit** `feat: model conversion and integrity check`.
 
 ### Task 0.3: Маскировка кода и разметки
 
@@ -149,7 +149,7 @@ def test_verify_missing_manifest(tmp_path):
 - Produces: `mask(text: str) -> tuple[str, dict[str, str]]`; `unmask(text: str, table: dict[str, str]) -> str` — бросает `PlaceholderError(missing: list[str])`, если какой-то метки нет в тексте или она встречается дважды; `PLACEHOLDER_FORMAT: str` (шаблон метки, напр. `"ZXQ{n}QXZ"` — окончательный выбирается в Task 0.4).
 - Маскируется: блоки ``` ``` ```, `` `инлайн` ``, URL, пути Windows/Unix (`E:\Slack\x.py`, `./a/b`), имена файлов с расширением, `CamelCase`/`snake_case`/`a.b.c`/`Foo::Bar`, флаги `--x`/`-x`, слова на латинице внутри русского текста, Markdown-префиксы строк (`#`, `- `, `* `, `1. `, `> `) — префикс отделяется от строки и не переводится.
 
-- [ ] **Step 1: Тесты** (минимум эти; значения — как ниже)
+- [x] **Step 1: Тесты** (минимум эти; значения — как ниже)
 
 ```python
 @pytest.mark.parametrize("src", [
@@ -172,8 +172,8 @@ def test_lost_placeholder_raises():
         unmask(masked.replace(next(iter(table)), ""), table)
 ```
 
-- [ ] **Step 2: FAIL. Step 3: реализовать** (регулярки по порядку: блоки кода → инлайн → URL → пути → идентификаторы → флаги; нумерация меток сквозная). **Step 4: PASS.**
-- [ ] **Step 5: Commit** `feat: protect code and markup from translation`.
+- [x] **Step 2: FAIL. Step 3: реализовать** (регулярки по порядку: блоки кода → инлайн → URL → пути → идентификаторы → флаги; нумерация меток сквозная). **Step 4: PASS.**
+- [x] **Step 5: Commit** `feat: protect code and markup from translation`.
 
 ### Task 0.4: Оценка качества перевода — ВОРОТА
 
@@ -187,8 +187,8 @@ def test_lost_placeholder_raises():
   - `class CT2Translator(Translator): __init__(self, models_dir: Path, device: str = "cpu", threads: int = 4)` — ленивая загрузка, `ctranslate2.Translator` + `sentencepiece`.
   - `class FakeTranslator(Translator)` в `tests/conftest.py`: возвращает `f"[{dst}]{text}"` — для всех тестов без моделей.
 
-- [ ] **Step 1: Тест контракта** (`test_fake_translator_contract`: FakeTranslator оставляет метки нетронутыми и меняет текст) — PASS сразу после добавления Protocol и FakeTranslator.
-- [ ] **Step 2: Реализовать `CT2Translator`** и `tools/eval_translation.py`: для каждой строки из `messages_ru.txt` (ru→en) и `replies_en.txt` (en→ru) печатает в `Docs/translation-eval.md` таблицу: оригинал | перевод | метки целы (да/нет) | время, мс. Скрипт прогоняет 2–3 кандидата `PLACEHOLDER_FORMAT` и отмечает, какой формат модель сохраняет лучше.
+- [x] **Step 1: Тест контракта** (`test_fake_translator_contract`: FakeTranslator оставляет метки нетронутыми и меняет текст) — PASS сразу после добавления Protocol и FakeTranslator.
+- [x] **Step 2: Реализовать `CT2Translator`** и `tools/eval_translation.py`: для каждой строки из `messages_ru.txt` (ru→en) и `replies_en.txt` (en→ru) печатает в `Docs/translation-eval.md` таблицу: оригинал | перевод | метки целы (да/нет) | время, мс. Скрипт прогоняет 2–3 кандидата `PLACEHOLDER_FORMAT` и отмечает, какой формат модель сохраняет лучше.
 - [ ] **Step 3: [Windows] Master** кладёт в `messages_ru.txt` 20–30 своих реальных сообщений агентам (UE, AngelScript, Blender, dcc-mcp), в `replies_en.txt` — 20–30 абзацев реальных ответов Claude. Запускает `python tools/eval_translation.py`.
 - [ ] **Step 4: ВОРОТА — Master читает `Docs/translation-eval.md`** и решает: (а) opus-mt годится → фиксируем лучший `PLACEHOLDER_FORMAT` в `protect.py` и идём дальше; (б) не годится → отдельная задача: второй движок внутри процесса (NLLB в CTranslate2 или LLM через llama-cpp, спек 5.2), тот же контракт `Translator`, повтор Task 0.4.
 - [ ] **Step 5: Commit** `feat: CT2 translator and eval report`.
