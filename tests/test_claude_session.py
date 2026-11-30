@@ -273,3 +273,17 @@ def test_allow_in_chat_is_per_command(qtbot):
         assert isinstance(other.result(timeout=5), sdk.PermissionResultDeny)
     finally:
         s.close()
+
+
+def test_user_settings_can_be_left_out(qtbot, session_with):
+    s, got, _ = session_with(lambda p: messages("simple_reply"), user_settings=False)
+    s.send("x")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    assert s._options_seen.setting_sources == ["project", "local"]
+
+
+def test_user_settings_loaded_by_default(qtbot, session_with):
+    s, got, _ = session_with(lambda p: messages("simple_reply"))
+    s.send("x")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    assert s._options_seen.setting_sources is None  # SDK default: user, project and local settings

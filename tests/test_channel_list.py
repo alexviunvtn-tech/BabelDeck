@@ -115,3 +115,12 @@ def test_main_window_new_chat(qtbot, store):
     w.channel_list.new_chat_requested.emit(ch.id)
     assert [c.title for c in store.chats(ch.id)] == ["chat 1", "chat 2"]
     assert w.channel_list.tree.topLevelItem(1).childCount() == 3
+
+
+def test_settings_dialog_claude_user_settings(qtbot, store):
+    d = SettingsDialog(store)
+    qtbot.addWidget(d)
+    assert d.claude_settings_check.isChecked()  # on by default: behaves like Claude Code in a terminal
+    d.claude_settings_check.setChecked(False)
+    d.accept()
+    assert store.get_setting("claude_user_settings", "1") == "0"

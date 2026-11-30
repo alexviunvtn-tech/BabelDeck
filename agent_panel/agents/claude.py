@@ -43,9 +43,11 @@ def claude_message_to_events(chat_id: int, msg) -> list:
 
 
 class ClaudeSession(AgentSession):
-    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, cli_path: str | None = None):
+    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, cli_path: str | None = None,
+                 user_settings: bool = True):
         super().__init__(chat_id, cwd, session_id)
         self._cli_path = cli_path
+        self._user_settings = user_settings
         self._client_factory = lambda options: sdk.ClaudeSDKClient(options=options)
         self._client = None
         self._allowed_in_chat: set[tuple[str, str]] = set()  # memory only, never written to Claude settings
@@ -98,6 +100,8 @@ class ClaudeSession(AgentSession):
             cwd=str(self.cwd), resume=self.session_id, cli_path=self._cli_path,
             system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
             disallowed_tools=list(DISALLOWED), can_use_tool=self._can_use_tool,
+            # Off: skip ~/.claude (global CLAUDE.md, plugins, hooks) — about 30% fewer input tokens per turn.
+            setting_sources=None if self._user_settings else ["project", "local"],
         )  # permission_mode stays unset: every risky action goes to Master
 
     async def _turn(self, text: str) -> None:

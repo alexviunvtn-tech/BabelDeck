@@ -36,7 +36,7 @@ tools\.venv-convert\Scripts\python tools\convert_models.py
 - **Send as is** — отправить без перевода.
 - **Show original** под ответом — английский оригинал.
 - **Stop** — прервать ход агента.
-- **Settings** — тема, заставка, превью.
+- **Settings** — тема, заставка, превью и **Load my Claude settings**: выключи, чтобы Claude в пульте не грузил твои глобальные плагины, хуки и CLAUDE.md (примерно −30% входных токенов на ход; разрешённых команд из `~/.claude` тоже не будет, карточек станет больше). Действует на чаты, открытые после изменения.
 - Данные: `%APPDATA%\AgentPanel\panel.db`.
 
 Тесты: `.venv\Scripts\python -m pytest`.

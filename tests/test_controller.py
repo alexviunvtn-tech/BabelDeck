@@ -242,3 +242,16 @@ def test_missing_agy_binary_leaves_chat_idle(qtbot, env):
     qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.chat.id)), timeout=5000)
     qtbot.wait(100)
     assert statuses[-1] == "idle" and not c.composer.stop_button.isEnabled()
+
+
+def test_session_factory_follows_settings(tmp_path):
+    from agent_panel.agents.agy import AgySession
+    from agent_panel.agents.claude import ClaudeSession
+    from agent_panel.app import session_factory
+    store = Store(tmp_path / "p.db")
+    claude = store.add_channel("c", Path("."), "claude")
+    agy = store.add_channel("a", Path("."), "agy")
+    assert session_factory(claude, store)(1, Path("."), None)._user_settings is True
+    store.set_setting("claude_user_settings", "0")
+    assert session_factory(claude, store)(1, Path("."), None)._user_settings is False
+    assert isinstance(session_factory(agy, store)(2, Path("."), None), AgySession)

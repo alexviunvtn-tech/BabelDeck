@@ -431,7 +431,7 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
   - `test_failed_agent_does_not_affect_other_chat`;
   - `test_message_while_busy_is_queued` — второй `send` во время хода выполняется после `TurnDone`.
 - [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
-- [ ] **Step 5: [Windows]** `python -m agent_panel` (пока без заставки): создать канал `E:\Slack\.probe` с Claude Code, второй — с Antigravity; отправить в оба по сообщению одновременно; оба отвечают по-русски, `Show original` показывает английский, `Ctrl+Shift+R` применяет правку цвета в `theme.json`.
+- [x] **Step 5: [Windows]** `python -m agent_panel` (пока без заставки): создать канал `E:\Slack\.probe` с Claude Code, второй — с Antigravity; отправить в оба по сообщению одновременно; оба отвечают по-русски, `Show original` показывает английский, `Ctrl+Shift+R` применяет правку цвета в `theme.json`.
 - [x] **Step 6: Commit** `feat: wire chats, parallel sessions`.
 
 ---
@@ -467,7 +467,7 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
 
 - [x] **Step 1: Тесты:** `test_ok_checks_finish_and_close` (фейковые проверки → `finished(True)`), `test_fail_keeps_splash_with_continue`, `test_escape_skips`, `test_uses_theme_colors` (подменённый `glow_color` попадает в отрисовку: рендер в `QImage` и проверка, что пиксель цвета свечения присутствует).
 - [x] **Step 2–4: FAIL → реализовать → PASS.**
-- [ ] **Step 5: [Windows]** запуск `python -m agent_panel`: заставка плавная (без рывков на GL65), лог показывает реальные версии `claude` и `agy`, при переименованной папке `models` видна строка `[FAIL]` и кнопка `Continue`. Master смотрит и даёт добро на вид.
+- [x] **Step 5: [Windows]** запуск `python -m agent_panel`: заставка плавная (без рывков на GL65), лог показывает реальные версии `claude` и `agy`, при переименованной папке `models` видна строка `[FAIL]` и кнопка `Continue`. Master смотрит и даёт добро на вид.
 - [x] **Step 6: Commit** `feat: high-tech boot splash`.
 
 ---

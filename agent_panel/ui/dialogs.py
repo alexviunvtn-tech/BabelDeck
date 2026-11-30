@@ -69,6 +69,11 @@ class SettingsDialog(QDialog):
         self.splash_check.setChecked(store.get_setting("splash", "1") == "1")
         self.preview_check = QCheckBox("Preview translation")
         self.preview_check.setChecked(store.get_setting("preview", "1") == "1")
+        self.claude_settings_check = QCheckBox("Load my Claude settings (plugins, hooks, CLAUDE.md)")
+        self.claude_settings_check.setChecked(store.get_setting("claude_user_settings", "1") == "1")
+        self.claude_settings_check.setToolTip("Off: about 30% fewer input tokens per Claude turn, but no global "
+                                              "plugins, hooks, CLAUDE.md or allow rules. Applies to chats opened "
+                                              "after the change.")
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -76,10 +81,12 @@ class SettingsDialog(QDialog):
         form.addRow("Theme", self.theme_combo)
         form.addRow(self.splash_check)
         form.addRow(self.preview_check)
+        form.addRow(self.claude_settings_check)
         form.addRow(buttons)
 
     def accept(self) -> None:
         self._store.set_setting("theme", self.theme_combo.currentText())
         self._store.set_setting("splash", "1" if self.splash_check.isChecked() else "0")
         self._store.set_setting("preview", "1" if self.preview_check.isChecked() else "0")
+        self._store.set_setting("claude_user_settings", "1" if self.claude_settings_check.isChecked() else "0")
         super().accept()

@@ -161,9 +161,17 @@ class ChatController(QObject):
             self.status_changed.emit(self.chat.id, status)
 
 
-def main() -> int:
+def session_factory(channel: Channel, store: Store) -> SessionFactory:
     from agent_panel.agents.agy import AgySession
     from agent_panel.agents.claude import ClaudeSession
+
+    if channel.agent == "agy":
+        return AgySession
+    user_settings = store.get_setting("claude_user_settings", "1") == "1"
+    return lambda chat_id, cwd, sid: ClaudeSession(chat_id, cwd, sid, user_settings=user_settings)
+
+
+def main() -> int:
     from agent_panel.checks import run_checks
     from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
     from agent_panel.translate.engine import CT2Translator, ModelIntegrityError, verify_models
@@ -191,8 +199,7 @@ def main() -> int:
     def open_chat(chat_id: int) -> None:
         if chat_id not in controllers:
             channel, chat = next((ch, c) for ch in store.channels() for c in store.chats(ch.id) if c.id == chat_id)
-            session_cls = ClaudeSession if channel.agent == "claude" else AgySession
-            ctrl = ChatController(chat, channel, store, worker, session_cls, window.theme)
+            ctrl = ChatController(chat, channel, store, worker, session_factory(channel, store), window.theme)
             ctrl.status_changed.connect(window.channel_list.set_status)
             controllers[chat_id] = ctrl
             window.set_chat_widget(chat_id, ctrl.widget)
