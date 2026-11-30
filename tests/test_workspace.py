@@ -84,8 +84,9 @@ def test_first_prompt_has_brief_and_refs(env, qtbot):
     store.add_message(old.id, "agent", text_en="Wheel is in Car.cpp")
     ws.post(ch.id, f"@claude fix, see #{old.id}", f"@claude почини, см. #{old.id}")
     [chat] = [c for c in store.chats(ch.id) if c.id != old.id]
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)  # after the brief's translation
     first = sessions[0].sent[0]
-    assert first.startswith("Project brief:\n") and f"Context from thread #{old.id} (Antigravity):\nWheel is in Car.cpp" in first
+    assert first.startswith("Project brief:\n[en]Цели: машина\n\n") and f"Context from thread #{old.id} (Antigravity):\nWheel is in Car.cpp" in first
     assert first.endswith(f"Task:\nfix, see #{old.id}")
     assert [m.text_en for m in store.messages(chat.id) if m.role == "user"] == [f"fix, see #{old.id}"]
     qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
@@ -229,3 +230,122 @@ def test_assign_then_delete_before_translation_is_quiet(env, qtbot):
     ws.delete_thread(chat_id)
     qtbot.wait(200)  # the translation comes back for a thread that is gone
     assert sessions == [] and store.chats(ch.id, include_archived=True) == []
+
+
+# ------------------------------------------------------------ B3: brief translation cache
+
+import threading
+import time
+
+from agent_panel.app import ChatController
+
+
+class SwitchTranslator(FakeTranslator):
+    """Records calls; fails on texts with a word from `fail`, waits on texts with a word from `slow`."""
+
+    def __init__(self):
+        self.calls, self.fail, self.slow = [], set(), set()
+        self.lock = threading.Lock()
+
+    def translate(self, text, src, dst):
+        with self.lock:
+            self.calls.append(text)
+        if any(w in text for w in self.slow):
+            time.sleep(0.5)
+        if any(w in text for w in self.fail):
+            raise RuntimeError("models are not available")
+        return super().translate(text, src, dst)
+
+
+@pytest.fixture
+def benv(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    tr = SwitchTranslator()
+    worker = TranslationWorker(tr)
+    worker.start()
+    sessions = []
+
+    def session_factory(chat, _store):
+        def make(chat_id, cwd, sid):
+            s = FakeSession(chat_id, cwd, sid, REPLY)
+            sessions.append(s)
+            return s
+        return make
+
+    ws = Workspace(store, worker, load_theme("default"), session_factory=session_factory)
+    yield ws, store, tr, sessions
+    ws.shutdown()
+    worker.shutdown()
+
+
+def test_brief_translated_once(benv, qtbot):
+    ws, store, tr, sessions = benv
+    ch = channel(store)
+    ws.save_brief(ch.id, "цели проекта")
+    ws.post(ch.id, "@claude a", "@claude а")  # sent while the translation is still on its way
+    qtbot.waitUntil(lambda: store.channel(ch.id).brief_en == "[en]цели проекта", timeout=3000)
+    ws.post(ch.id, "@agy b", "@agy б")
+    qtbot.waitUntil(lambda: len(sessions) == 2 and all(s.sent for s in sessions), timeout=3000)
+    assert tr.calls.count("цели проекта") == 1
+    assert all(s.sent[0].startswith("Project brief:\n[en]цели проекта\n\n") for s in sessions)
+    assert ws.brief_for_prompt(ch.id) == ("[en]цели проекта", True)
+
+
+def test_brief_edit_retranslates(benv, qtbot):
+    ws, store, tr, _ = benv
+    ch = channel(store)
+    ws.save_brief(ch.id, "старый")
+    qtbot.waitUntil(lambda: store.channel(ch.id).brief_en == "[en]старый", timeout=3000)
+    ws.save_brief(ch.id, "новый")
+    assert ws.brief_for_prompt(ch.id) == (None, False)  # translation on its way
+    qtbot.waitUntil(lambda: store.channel(ch.id).brief_en == "[en]новый", timeout=3000)
+    assert tr.calls == ["старый", "новый"]
+    ws.save_brief(ch.id, "")
+    assert ws.brief_for_prompt(ch.id) == (None, True)
+
+
+def test_order_waits_for_fresh_brief(benv, qtbot):
+    ws, store, tr, sessions = benv
+    ch = channel(store)
+    ws.save_brief(ch.id, "старый")
+    qtbot.waitUntil(lambda: store.channel(ch.id).brief_en == "[en]старый", timeout=3000)
+    tr.slow.add("новый")
+    ws.save_brief(ch.id, "новый")
+    ws.post(ch.id, "@claude go", "@claude иди")
+    [chat] = store.chats(ch.id)
+    assert sessions == [] or sessions[0].sent == []  # nothing left with the old brief
+    assert any(m.role == "notice" and m.text_en == "Waiting for brief translation…" for m in store.messages(chat.id))
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
+    assert sessions[0].sent[0] == "Project brief:\n[en]новый\n\nTask:\ngo"
+
+
+def test_brief_falls_back_to_russian_with_notice(benv, qtbot):
+    ws, store, tr, sessions = benv
+    tr.fail.add("цели")
+    ch = channel(store)
+    threads = []
+    ws.brief_changed.connect(lambda _cid: threads.append(threading.current_thread()))
+    ws.save_brief(ch.id, "цели")
+    ws.post(ch.id, "@claude go", "@claude иди")
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
+    assert set(threads) == {threading.main_thread()}  # a failed translation is handled in the GUI thread
+    assert sessions[0].sent[0] == "Project brief:\nцели\n\nTask:\ngo"
+    [chat] = store.chats(ch.id)
+    notices = [m.text_en for m in store.messages(chat.id) if m.role == "notice"]
+    assert notices.count("Brief sent in Russian: translation unavailable.") == 1
+    assert ws.brief_for_prompt(ch.id) == ("цели", True)
+
+
+def test_brief_wait_gives_up_after_timeout(benv, qtbot, monkeypatch):
+    ws, store, tr, sessions = benv
+    monkeypatch.setattr(ChatController, "brief_wait_ms", 100)
+    tr.slow.add("цели")
+    ch = channel(store)
+    ws.save_brief(ch.id, "цели")
+    ws.post(ch.id, "@claude go", "@claude иди")
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=400)
+    assert sessions[0].sent[0] == "Project brief:\nцели\n\nTask:\ngo"
+    [chat] = store.chats(ch.id)
+    assert any(m.text_en == "Brief sent in Russian: translation unavailable." for m in store.messages(chat.id))
+    qtbot.wait(600)  # the late translation does not send the order a second time
+    assert len(sessions[0].sent) == 1

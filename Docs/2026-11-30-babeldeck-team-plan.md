@@ -277,8 +277,8 @@ class Workspace(QObject):
 - Produces: `Workspace.save_brief(channel_id: int, brief_ru: str) -> None` — `store.set_brief`, затем задача переводчику `brief:{channel_id}:{n}`; по `done` → `store.set_brief_en(channel_id, result, source_ru)` (только если `source_ru` всё ещё текущий бриф). `Workspace.brief_for_prompt(channel_id) -> tuple[str | None, bool ready]`: актуальный `brief_en` → `(brief_en, True)`; перевод в пути → `(None, False)`; модели недоступны или перевод упал → `(brief_ru, True)` и в тред одна плашка `Brief sent in Russian: translation unavailable.`. Пустой бриф → `(None, True)`.
 - Если `ready=False` при первом сообщении треда, `send_order` ждёт сигнала готовности брифа (не дольше 30 с, потом русский текст + плашка). Тред показывает `Waiting for brief translation…`.
 
-- [ ] **Step 1: Тесты:** `test_brief_translated_once` (два новых треда, один вызов переводчика); `test_brief_edit_retranslates`; `test_order_waits_for_fresh_brief` (Review Focus 1: правка брифа и сразу @поручение → в промпте новый английский бриф, не старый); `test_brief_falls_back_to_russian_with_notice`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: brief translation cache`.
+- [x] **Step 1: Тесты:** `test_brief_translated_once` (два новых треда, один вызов переводчика); `test_brief_edit_retranslates`; `test_order_waits_for_fresh_brief` (Review Focus 1: правка брифа и сразу @поручение → в промпте новый английский бриф, не старый); `test_brief_falls_back_to_russian_with_notice`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: brief translation cache`.
 
 ---
 

@@ -216,6 +216,9 @@ class Store:
         [row] = self._q(f"SELECT {_CHAT_COLS} FROM chats WHERE id = ?", (chat_id,))
         return _chat(row)
 
+    def channel_exists(self, channel_id: int) -> bool:
+        return bool(self._q("SELECT 1 FROM channels WHERE id = ?", (channel_id,)))
+
     def chat_exists(self, chat_id: int) -> bool:
         return bool(self._q("SELECT 1 FROM chats WHERE id = ?", (chat_id,)))
 

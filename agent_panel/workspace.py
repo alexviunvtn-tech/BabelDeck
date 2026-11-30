@@ -31,6 +31,7 @@ class Workspace(QObject):
     activity_changed = Signal()
     thread_opened = Signal(int)  # chat_id
     notify = Signal(str, str, int)  # title, body, chat_id
+    brief_changed = Signal(int)  # channel_id: the brief or its translation state changed
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
                  session_factory: Callable[[Chat, Store], SessionFactory] = default_session_factory):
@@ -40,9 +41,11 @@ class Workspace(QObject):
         self._waiting: dict[int, str] = {}  # chat_id -> since, threads that wait for a permission answer
         self._summaries: dict[int, int] = {}  # agent message id -> feed item id, to add the Russian text later
         self._jobs: dict[str, Callable[[str | None], None]] = {}  # translation job -> callback(result or None)
+        self._brief_jobs: dict[int, str] = {}  # channel_id -> Russian brief being translated now
+        self._brief_failed: dict[int, str] = {}  # channel_id -> Russian brief whose translation failed
         self._n = 0
         worker.done.connect(self._on_translated)
-        worker.failed.connect(lambda job, _error: self._on_translated(job, None))
+        worker.failed.connect(self._on_translation_failed)
 
     # ------------------------------------------------------------ threads
 
@@ -50,7 +53,8 @@ class Workspace(QObject):
         if chat_id not in self._controllers:
             chat = self._store.chat(chat_id)
             ctrl = ChatController(chat, self._store.channel(chat.channel_id), self._store, self._worker,
-                                  self._factory(chat, self._store), self._theme)
+                                  self._factory(chat, self._store), self._theme,
+                                  brief=lambda: self.brief_for_prompt(chat.channel_id))
             ctrl.order_sent.connect(self._on_order_sent)
             ctrl.turn_finished.connect(self._on_turn_finished)
             ctrl.turn_failed.connect(self._on_turn_failed)
@@ -147,6 +151,57 @@ class Workspace(QObject):
                 items.append(ActivityItem("review", t.channel_id, t.chat_id, t.title, t.updated_at))
         return items
 
+    # ------------------------------------------------------------ brief
+
+    def save_brief(self, channel_id: int, brief_ru: str) -> None:
+        """Running threads keep what they got; new threads get this brief once its translation is ready."""
+        self._store.set_brief(channel_id, brief_ru)
+        self._brief_failed.pop(channel_id, None)
+        self.brief_for_prompt(channel_id)  # starts the translation unless the cached one is for this text
+        self._brief_settled(channel_id)
+
+    def brief_for_prompt(self, channel_id: int) -> tuple[str | None, bool]:
+        """(text for the agent, ready). Not ready while the current brief's translation is on its way."""
+        ch = self._store.channel(channel_id)
+        state = self.brief_state(channel_id)
+        if state == "empty":
+            return None, True
+        if state == "translated":
+            return ch.brief_en, True
+        if state == "failed":
+            return ch.brief_ru, True
+        if self._brief_jobs.get(channel_id) != ch.brief_ru:
+            source = ch.brief_ru
+            self._brief_jobs[channel_id] = source
+            self._translate(source, lambda en: self._on_brief(channel_id, source, en), f"brief:{channel_id}")
+        return None, False
+
+    def brief_state(self, channel_id: int) -> Literal["empty", "translated", "translating", "failed"]:
+        ch = self._store.channel(channel_id)
+        if not ch.brief_ru.strip():
+            return "empty"
+        if ch.brief_en is not None and ch.brief_en_of == ch.brief_ru:
+            return "translated"
+        return "failed" if self._brief_failed.get(channel_id) == ch.brief_ru else "translating"
+
+    def _on_brief(self, channel_id: int, source_ru: str, brief_en: str | None) -> None:
+        if self._brief_jobs.get(channel_id) != source_ru:
+            return  # the brief was edited again: a newer translation is on its way
+        del self._brief_jobs[channel_id]
+        if not self._store.channel_exists(channel_id):
+            return
+        if brief_en is None:
+            self._brief_failed[channel_id] = source_ru
+        else:
+            self._store.set_brief_en(channel_id, brief_en, source_ru)
+        self._brief_settled(channel_id)
+
+    def _brief_settled(self, channel_id: int) -> None:
+        for ctrl in list(self._controllers.values()):
+            if ctrl.chat.channel_id == channel_id:
+                ctrl.brief_ready()
+        self.brief_changed.emit(channel_id)
+
     # ------------------------------------------------------------ controller signals
 
     def _title(self, chat_id: int) -> str:
@@ -204,6 +259,10 @@ class Workspace(QObject):
         job = f"{kind}:{self._n}"
         self._jobs[job] = then
         self._worker.submit(job, text_ru, "ru", "en")
+
+    def _on_translation_failed(self, job: str, _error: str) -> None:
+        # worker signals come from its thread; a lambda here made a cycle that GC broke mid-emit and crashed PySide
+        self._on_translated(job, None)
 
     def _on_translated(self, job: str, result: str | None) -> None:
         then = self._jobs.pop(job, None)

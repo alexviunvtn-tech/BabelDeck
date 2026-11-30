@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
@@ -30,12 +30,16 @@ class ChatController(QObject):
     turn_failed = Signal(int, str)  # chat_id, error text
     permission_waiting = Signal(int, bool)  # chat_id, waiting
     message_translated = Signal(int, str)  # message_id, text_ru
+    brief_wait_ms = 30_000  # the first order waits this long for the brief's translation, then goes in Russian
 
     def __init__(self, chat: Chat, channel: Channel, store: Store, worker: TranslationWorker,
                  session_factory: SessionFactory, theme: Theme, brief: BriefSource | None = None):
         super().__init__()
-        self._brief = brief or (lambda: (store.channel(chat.channel_id).brief_ru or None, True))
+        self._brief = brief or (lambda: (None, True))
         self._closed = False
+        self._waiting_brief: list[tuple[str, list]] = []  # (body_en, context); the first one gets the brief
+        self._brief_timer = QTimer(self, singleShot=True)
+        self._brief_timer.timeout.connect(self._brief_timeout)
         self.chat, self.channel = chat, channel
         self._store, self._worker, self._factory = store, worker, session_factory
         self._session: AgentSession | None = None
@@ -76,6 +80,7 @@ class ChatController(QObject):
         if self._closed:
             return
         self._closed = True
+        self._brief_timer.stop()
         self._worker.done.disconnect(self._on_translated)
         self._worker.failed.disconnect(self._on_translation_failed)
         if self._session is not None:
@@ -100,8 +105,45 @@ class ChatController(QObject):
         self.view.append(self._store.add_message(self.chat.id, "user", text_ru=body_ru, text_en=body_en))
         self.order_sent.emit(self.chat.id)
         context = [(n, AGENT_LABELS[self._store.chat(n).agent], thread_summary_en(self._store, n)) for n in refs]
-        brief = self._brief()[0] if first else None
-        self._dispatch(build_prompt(body_en, brief, context))
+        if self._waiting_brief:  # an earlier order still waits for the brief: keep the messages in order
+            self._waiting_brief.append((body_en, context))
+            return
+        if not first:
+            self._dispatch(build_prompt(body_en, None, context))
+            return
+        brief, ready = self._brief()
+        if ready:
+            self._dispatch(self._with_brief(body_en, context, brief))
+            return
+        self._waiting_brief.append((body_en, context))
+        self._add("notice", "Waiting for brief translation…")
+        self._set_status("working")
+        self._brief_timer.start(self.brief_wait_ms)
+
+    def brief_ready(self) -> None:
+        """The channel's brief translation finished or failed: send what waited for it."""
+        if self._waiting_brief and not self._closed:
+            brief, ready = self._brief()
+            if ready:
+                self._flush_brief(brief)
+
+    def _brief_timeout(self) -> None:
+        if self._waiting_brief and not self._closed:
+            self._flush_brief(self._store.channel(self.chat.channel_id).brief_ru or None)
+
+    def _flush_brief(self, brief: str | None) -> None:
+        self._brief_timer.stop()
+        (body_en, context), *rest = self._waiting_brief
+        self._waiting_brief = []
+        self._dispatch(self._with_brief(body_en, context, brief))
+        for body, ctx in rest:
+            self._dispatch(build_prompt(body, None, ctx))
+
+    def _with_brief(self, body_en: str, context: list, brief: str | None) -> str:
+        ch = self._store.channel(self.chat.channel_id)
+        if brief and brief == ch.brief_ru and ch.brief_en_of != ch.brief_ru:
+            self._add("notice", "Brief sent in Russian: translation unavailable.")
+        return build_prompt(body_en, brief, context)
 
     # ------------------------------------------------------------ composer side
 
