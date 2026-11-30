@@ -304,14 +304,14 @@ class AgentSession(QObject):
 - `ClaudeSession(AgentSession)`: свой поток с asyncio-циклом и `ClaudeSDKClient`. Опции: `cwd`, `resume=session_id`, `system_prompt={"type": "preset", "preset": "claude_code", "append": "Always respond in English. Ask questions in plain text."}` (в SDK 0.2.189 нет `append_system_prompt`), `disallowed_tools=["AskUserQuestion","ExitPlanMode"]`, `permission_mode` не задаётся (ручной), `can_use_tool` = callback, который эмитит `PermissionAsked` и ждёт `answer_permission`. Решение `"chat"` кладёт имя инструмента в `self._allowed_in_chat: set[str]` (только в памяти). Точные имена опций сверить с установленной версией SDK.
 - Конвертер сообщений SDK → событий выделен в чистую функцию `claude_message_to_events(chat_id, msg) -> list[event]` — её тестируем на фикстурах Task 0.5.
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_init_emits_session_started_first` — на фикстуре `simple_reply` первое событие `SessionStarted` с непустым id (Review Focus 4: id известен до конца хода);
   - `test_result_has_tokens` — `TurnDone.tokens_out > 0`;
   - `test_allow_in_chat_remembered` — после `answer_permission(id, "chat")` второй запрос того же инструмента одобряется без `PermissionAsked`;
   - `test_cli_missing_emits_failed` — подмена пути к CLI на несуществующий → `AgentFailed`, исключение не вылетает (Review Focus 3).
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
-- [ ] **Step 5: [Windows]** ручная проба: скрипт-однострочник создаёт `ClaudeSession` на `E:\Slack\.probe`, отправляет «list files», получает ответ и `TurnDone`.
-- [ ] **Step 6: Commit** `feat: claude code session`.
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
+- [x] **Step 5: [Windows]** ручная проба: скрипт-однострочник создаёт `ClaudeSession` на `E:\Slack\.probe`, отправляет «list files», получает ответ и `TurnDone`.
+- [x] **Step 6: Commit** `feat: claude code session`.
 
 ### Task 1.5: Antigravity CLI
 

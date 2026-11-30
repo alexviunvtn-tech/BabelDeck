@@ -1,0 +1,174 @@
+"""Claude Code through claude-agent-sdk. One asyncio loop thread per chat; permissions go to the panel."""
+import asyncio
+import threading
+import uuid
+from pathlib import Path
+
+import claude_agent_sdk as sdk
+
+from .base import AgentSession, Decision
+from .events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse, TurnDone,
+                     tool_summary)
+
+SYSTEM_APPEND = (
+    "Always respond in English. The user reads your replies through a local translator, so write every reply "
+    "in English even if other instructions (CLAUDE.md, memory, skills) say to use another language. "
+    "Ask questions in plain text."
+)
+DISALLOWED = ["AskUserQuestion", "ExitPlanMode"]
+
+
+def claude_message_to_events(chat_id: int, msg) -> list:
+    if isinstance(msg, sdk.SystemMessage):
+        sid = msg.data.get("session_id") if msg.subtype == "init" else None
+        return [SessionStarted(chat_id, sid)] if sid else []
+    if isinstance(msg, sdk.AssistantMessage):
+        out = []
+        for block in msg.content:
+            if isinstance(block, sdk.TextBlock) and block.text.strip():
+                out.append(AgentText(chat_id, block.text))
+            elif isinstance(block, sdk.ToolUseBlock):
+                out.append(ToolUse(chat_id, block.name, tool_summary(block.input or {})))
+        return out
+    if isinstance(msg, sdk.ResultMessage):
+        out = []
+        if msg.is_error:
+            out.append(AgentFailed(chat_id, "; ".join(msg.errors or []) or msg.result or msg.subtype))
+        u = msg.usage or {}
+        tokens_in = (sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                                  "cache_read_input_tokens")) if u else None)
+        out.append(TurnDone(chat_id, tokens_in, u.get("output_tokens"), msg.total_cost_usd))
+        return out
+    return []
+
+
+class ClaudeSession(AgentSession):
+    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, cli_path: str | None = None):
+        super().__init__(chat_id, cwd, session_id)
+        self._cli_path = cli_path
+        self._client_factory = lambda options: sdk.ClaudeSDKClient(options=options)
+        self._client = None
+        self._allowed_in_chat: set[str] = set()  # memory only, never written to Claude settings
+        self._pending: dict[str, asyncio.Future] = {}
+        self._turns = 0  # sent but not finished
+        self._count_lock = threading.Lock()
+        self._stopping = False
+        self._ev_loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._turn_lock: asyncio.Lock | None = None
+
+    # ------------------------------------------------------------ public, called from the Qt thread
+
+    def send(self, text_en: str) -> None:
+        with self._count_lock:
+            self._turns += 1
+            self._busy = True
+        asyncio.run_coroutine_threadsafe(self._turn(text_en), self._loop())
+
+    def answer_permission(self, request_id: str, decision: Decision) -> None:
+        self._loop().call_soon_threadsafe(self._resolve, request_id, decision)
+
+    def stop_turn(self) -> None:
+        if self._busy:
+            asyncio.run_coroutine_threadsafe(self._interrupt(), self._loop())
+
+    def close(self) -> None:
+        if self._ev_loop is None:
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._shutdown(), self._ev_loop).result(timeout=10)
+        except Exception:
+            pass  # closing anyway
+        self._ev_loop.call_soon_threadsafe(self._ev_loop.stop)
+        self._thread.join(timeout=5)
+        self._ev_loop = None
+
+    # ------------------------------------------------------------ loop thread
+
+    def _loop(self) -> asyncio.AbstractEventLoop:
+        if self._ev_loop is None:
+            self._ev_loop = asyncio.new_event_loop()
+            self._thread = threading.Thread(target=self._ev_loop.run_forever, daemon=True,
+                                            name=f"claude-chat-{self.chat_id}")
+            self._thread.start()
+        return self._ev_loop
+
+    def _options(self) -> sdk.ClaudeAgentOptions:
+        return sdk.ClaudeAgentOptions(
+            cwd=str(self.cwd), resume=self.session_id, cli_path=self._cli_path,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
+            disallowed_tools=list(DISALLOWED), can_use_tool=self._can_use_tool,
+        )  # permission_mode stays unset: every risky action goes to Master
+
+    async def _turn(self, text: str) -> None:
+        if self._turn_lock is None:
+            self._turn_lock = asyncio.Lock()  # FIFO: queued messages run in send order
+        async with self._turn_lock:
+            self._stopping = False
+            try:
+                if self._client is None:
+                    client = self._client_factory(self._options())
+                    await client.connect()
+                    self._client = client
+                await self._client.query(text)
+                async for msg in self._client.receive_response():
+                    for e in claude_message_to_events(self.chat_id, msg):
+                        if isinstance(e, SessionStarted):
+                            self.session_id = e.session_id
+                        if isinstance(e, AgentFailed) and self._stopping:
+                            e = Notice(self.chat_id, "Stopped.")
+                        self.event.emit(e)
+            except Exception as e:  # CLI missing, not logged in, process died: show it, keep the panel alive
+                self.event.emit(AgentFailed(self.chat_id, f"{type(e).__name__}: {e}"))
+                await self._drop_client()
+            finally:
+                with self._count_lock:
+                    self._turns -= 1
+                    self._busy = self._turns > 0
+
+    async def _can_use_tool(self, tool_name: str, tool_input: dict, context):
+        if tool_name in self._allowed_in_chat:
+            return sdk.PermissionResultAllow(updated_input=tool_input)
+        request_id = getattr(context, "tool_use_id", None) or uuid.uuid4().hex
+        fut = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = fut
+        self.event.emit(PermissionAsked(self.chat_id, request_id, tool_name, tool_summary(tool_input)))
+        try:
+            decision = await fut
+        finally:
+            self._pending.pop(request_id, None)
+        if decision == "chat":
+            self._allowed_in_chat.add(tool_name)
+        if decision in ("once", "chat"):
+            return sdk.PermissionResultAllow(updated_input=tool_input)
+        return sdk.PermissionResultDeny(message="The user denied this action.")
+
+    def _resolve(self, request_id: str, decision: Decision) -> None:
+        fut = self._pending.get(request_id)
+        if fut is not None and not fut.done():
+            fut.set_result(decision)
+
+    def _deny_pending(self) -> None:
+        for rid in list(self._pending):
+            self._resolve(rid, "deny")
+
+    async def _interrupt(self) -> None:
+        self._stopping = True
+        self._deny_pending()
+        if self._client is not None:
+            try:
+                await self._client.interrupt()
+            except Exception as e:
+                self.event.emit(Notice(self.chat_id, f"Stop failed: {e}"))
+
+    async def _drop_client(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass  # already broken
+
+    async def _shutdown(self) -> None:
+        self._deny_pending()
+        await self._drop_client()
