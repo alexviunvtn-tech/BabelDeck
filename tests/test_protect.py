@@ -55,3 +55,17 @@ def test_markdown_prefix_hidden():
 
 def test_plain_russian_untouched():
     assert mask("просто русский текст") == ("просто русский текст", {})
+
+
+@pytest.mark.parametrize("src", ["open E:/Slack/app.py now", "открой E:/Slack/app.py сейчас"])
+def test_forward_slash_drive_path_masked_whole(src):
+    masked, table = mask(src)
+    assert "E:" not in masked and "E:/Slack/app.py" in table.values()
+    assert unmask(masked, table) == src
+
+
+@pytest.mark.parametrize("src", ["The marker ZXQ0QXZ appears in `a.py`.",
+                                 "keep ZXQ5QXZ and ZXQ0QXZ, then `x` `y` `z` `w` `v`"])
+def test_placeholder_looking_text_survives(src):
+    masked, table = mask(src)
+    assert unmask(masked, table) == src

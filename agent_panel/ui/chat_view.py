@@ -70,7 +70,10 @@ class ChatView(QWidget):
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setWidget(self._feed)
-        self._scroll.verticalScrollBar().rangeChanged.connect(lambda _a, b: self._scroll.verticalScrollBar().setValue(b))
+        bar = self._scroll.verticalScrollBar()
+        self._stick = True  # follow new messages only while the view is at the bottom
+        bar.valueChanged.connect(lambda v: setattr(self, "_stick", v >= bar.maximum() - 4))
+        bar.rangeChanged.connect(lambda _low, top: self._stick and bar.setValue(top))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self._scroll)

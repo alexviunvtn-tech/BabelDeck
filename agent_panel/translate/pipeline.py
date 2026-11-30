@@ -11,7 +11,7 @@ _WORDS = {"ru": re.compile(r"[А-Яа-яЁё]"), "en": re.compile(r"[A-Za-z]")}
 
 
 def _placeholder_re() -> re.Pattern:
-    return re.compile(re.escape(protect.PLACEHOLDER_FORMAT).replace(r"\{n\}", r"\d+"))
+    return protect.placeholder_re()
 
 
 def _has_words(masked: str, src: str) -> bool:

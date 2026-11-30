@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QPushButton
 
 from agent_panel.agents.base import AgentSession
-from agent_panel.agents.events import AgentFailed, AgentText, PermissionAsked, SessionStarted, TurnDone
+from agent_panel.agents.events import AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, TurnDone
 from agent_panel.app import ChatController
 from agent_panel.store import Store
 from agent_panel.translate.worker import TranslationWorker
@@ -255,3 +255,35 @@ def test_session_factory_follows_settings(tmp_path):
     store.set_setting("claude_user_settings", "0")
     assert session_factory(claude, store)(1, Path("."), None)._user_settings is False
     assert isinstance(session_factory(agy, store)(2, Path("."), None), AgySession)
+
+
+def test_failed_turn_tokens_do_not_land_on_old_reply(qtbot, env):
+    store, make = env
+    # turn 1: a reply, then the process dies (no TurnDone); turn 2: no text, only TurnDone with tokens
+    c, _, _ = make(script=[lambda ch, t: AgentText(ch, "first reply") if t == "one" else TurnDone(ch, 999, 999, None),
+                           lambda ch, t: AgentFailed(ch, "crashed") if t == "one" else Notice(ch, "ok")])
+    c.composer.send_requested.emit("one", "one")
+    qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.chat.id)), timeout=3000)
+    c.composer.send_requested.emit("two", "two")
+    qtbot.waitUntil(lambda: any(m.role == "notice" for m in store.messages(c.chat.id)), timeout=3000)
+    [reply] = [m for m in store.messages(c.chat.id) if m.role == "agent"]
+    assert (reply.tokens_in, reply.tokens_out) == (None, None)
+
+
+def test_resume_failure_suggests_new_chat(qtbot, env):
+    store, make = env
+    c, _, _ = make(script=[lambda ch, t: AgentFailed(ch, "No conversation found with session ID: old")])
+    store.set_session_id(c.chat.id, "old")
+    c.composer.send_requested.emit("x", "x")
+    qtbot.waitUntil(lambda: any(m.role == "notice" for m in store.messages(c.chat.id)), timeout=3000)
+    notice = [m for m in store.messages(c.chat.id) if m.role == "notice"][-1]
+    assert "New chat" in notice.text_en
+
+
+def test_plain_failure_without_resume_has_no_hint(qtbot, env):
+    store, make = env
+    c, _, _ = make(script=[lambda ch, t: AgentFailed(ch, "boom")])
+    c.composer.send_requested.emit("x", "x")
+    qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.chat.id)), timeout=3000)
+    qtbot.wait(50)
+    assert not any(m.role == "notice" for m in store.messages(c.chat.id))

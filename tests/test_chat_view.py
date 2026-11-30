@@ -63,3 +63,32 @@ def test_extra_widget_goes_into_feed(qtbot):
     extra = QLabel("card")
     v.append_widget(extra)
     assert extra.parent() is not None and extra.isVisibleTo(v)
+
+
+def fill(v, n):
+    for i in range(1, n + 1):
+        v.append(msg(i, "agent", ru="строка\n" * 5, en="line"))
+
+
+def test_feed_follows_new_messages_at_bottom(qtbot):
+    v = view(qtbot)
+    v.resize(400, 300)
+    v.show()
+    fill(v, 15)
+    qtbot.wait(50)
+    bar = v._scroll.verticalScrollBar()
+    assert bar.maximum() > 0 and bar.value() == bar.maximum()
+
+
+def test_feed_stays_put_when_reading_history(qtbot):
+    v = view(qtbot)
+    v.resize(400, 300)
+    v.show()
+    fill(v, 15)
+    qtbot.wait(50)
+    bar = v._scroll.verticalScrollBar()
+    bar.setValue(0)  # Master scrolled up to read
+    v.append(msg(99, "agent", ru="новое\n" * 5, en="new"))
+    v.update_message(msg(3, "agent", ru="перевод\n" * 8, en="line"))
+    qtbot.wait(50)
+    assert bar.value() == 0

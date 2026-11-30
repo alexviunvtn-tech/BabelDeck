@@ -99,3 +99,12 @@ def test_stop_enabled_only_when_busy(qtbot, make):
         c.stop_button.click()
     c.set_busy(False)
     assert not c.stop_button.isEnabled()
+
+
+def test_failure_other_than_placeholders_says_so(make):
+    c, _, _, _ = make()
+    c.edit.setPlainText("почини")
+    c.send_button.click()
+    c.translation_failed("model file missing or changed: E:/Slack/models/manifest.json")
+    assert "Translation failed" in c.failure_label.text() and "manifest.json" in c.failure_label.text()
+    assert "protected text" not in c.failure_label.text()

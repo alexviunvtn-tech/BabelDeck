@@ -33,6 +33,7 @@ class ChatController(QObject):
         self._cards: dict[str, PermissionCard] = {}
         self._last_agent: int | None = None
         self._active = False
+        self._resuming = False  # a saved session id was used and the agent has not confirmed it yet
         self._status = "idle"
 
         self.view = ChatView(theme)
@@ -76,6 +77,7 @@ class ChatController(QObject):
         if self._session is None:
             sid = next((c.agent_session_id for c in self._store.chats(self.channel.id) if c.id == self.chat.id), None)
             self._session = self._factory(self.chat.id, self.channel.path, sid)
+            self._resuming = sid is not None
             self._session.event.connect(self._on_event)
         self.composer.set_busy(True)  # before send(): a failing send reports at once and sets idle
         self._set_status("working")
@@ -110,6 +112,7 @@ class ChatController(QObject):
     def _on_event(self, e) -> None:
         if isinstance(e, SessionStarted):
             self._store.set_session_id(self.chat.id, e.session_id)  # at once: survives a crash mid-turn
+            self._resuming = False
         elif isinstance(e, AgentText):
             m = self._add("agent", e.text_en)
             self._last_agent = m.id
@@ -128,6 +131,10 @@ class ChatController(QObject):
             self._add("notice", e.text_en)
         elif isinstance(e, AgentFailed):
             self._add("error", e.message)
+            if self._resuming:
+                self._add("notice", "Could not resume the saved session. Start a New chat in this channel "
+                                    "for a fresh session.")
+            self._last_agent = None  # a later turn's tokens must not land on this turn's reply
             self._turn_over()
         elif isinstance(e, TurnDone):
             if self._last_agent is not None and (e.tokens_in is not None or e.tokens_out is not None):

@@ -106,7 +106,9 @@ class Composer(QWidget):
             return
         self.edit.setPlainText(self._original_ru)
         self._set_mode("edit_ru")
-        self.failure_label.setText("Translation lost protected text. Send original?")
+        lost = "placeholder" in message  # protect.PlaceholderError; anything else is another failure
+        self.failure_label.setText("Translation lost protected text. Send original?" if lost
+                                   else f"Translation failed: {message}. Send original?")
         self.failure_label.setToolTip(message)
         self.failure_bar.show()
 
