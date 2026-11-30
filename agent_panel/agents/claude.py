@@ -105,6 +105,7 @@ class ClaudeSession(AgentSession):
             self._turn_lock = asyncio.Lock()  # FIFO: queued messages run in send order
         async with self._turn_lock:
             self._stopping = False
+            finished = False
             try:
                 if self._client is None:
                     client = self._client_factory(self._options())
@@ -117,14 +118,21 @@ class ClaudeSession(AgentSession):
                             self.session_id = e.session_id
                         if isinstance(e, AgentFailed) and self._stopping:
                             e = Notice(self.chat_id, "Stopped.")
+                        if isinstance(e, TurnDone):  # state first, so `busy` is already right when TurnDone arrives
+                            self._finish_turn()
+                            finished = True
                         self.event.emit(e)
             except Exception as e:  # CLI missing, not logged in, process died: show it, keep the panel alive
                 self.event.emit(AgentFailed(self.chat_id, f"{type(e).__name__}: {e}"))
                 await self._drop_client()
             finally:
-                with self._count_lock:
-                    self._turns -= 1
-                    self._busy = self._turns > 0
+                if not finished:
+                    self._finish_turn()
+
+    def _finish_turn(self) -> None:
+        with self._count_lock:
+            self._turns -= 1
+            self._busy = self._turns > 0
 
     async def _can_use_tool(self, tool_name: str, tool_input: dict, context):
         if tool_name in self._allowed_in_chat:

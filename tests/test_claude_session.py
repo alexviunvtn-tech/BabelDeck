@@ -220,3 +220,12 @@ def test_cli_missing_emits_failed(qtbot):
         qtbot.waitUntil(lambda: not s.busy, timeout=5000)
     finally:
         s.close()
+
+
+def test_not_busy_when_turn_done_arrives(qtbot, session_with):
+    s, got, _ = session_with(lambda p: messages("simple_reply"))
+    seen = []
+    s.event.connect(lambda e: isinstance(e, TurnDone) and seen.append(s.busy))
+    s.send("x")
+    qtbot.waitUntil(lambda: bool(seen), timeout=5000)
+    assert seen == [False]

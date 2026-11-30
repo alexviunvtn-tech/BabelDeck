@@ -323,10 +323,10 @@ class AgentSession(QObject):
 - Produces: `AgySession(AgentSession)` — процесс `[agy_path, "-p=", "--input-format", "stream-json", "--output-format", "stream-json"] + (["--conversation", session_id] if session_id else [])` с `cwd`, поток-читатель stdout (NDJSON) и stderr. `agy_path` = `shutil.which("agy")` или `%USERPROFILE%\.gemini\bin\agy.exe`. Процесс создаётся с `CREATE_NEW_PROCESS_GROUP`. Каждый промпт отправляется в stdin строкой `{"event":"user","message":{"role":"user","content":text}}`; к тексту спереди добавляется строка `"Always respond in English.\n\n"`. `answer_permission` ничего не делает (в agy разрешения только по правилам). `result.denied_actions` → `Notice` (строка `jetski: ...` из stderr — тоже `Notice`, если `result` не пришёл). `stop_turn` = `CTRL_BREAK_EVENT` (закрытие stdin ход не останавливает); после остановки процесс завершается, следующий `send` запускает новый с `--conversation`.
 - Разбор вывода — `class AgyStream(chat_id)` с методом `feed(line: str) -> list[event]` (состояние нужно: текст приходит кусками, токены надо суммировать): `init` → `SessionStarted(conversation_id)`; `step_update` `agent_response` копит `text_delta`, на `state: DONE` → `AgentText` (текст шага) и прибавляет `usage` шага к счётчику хода; `step_update` `tool` ACTIVE → `ToolUse`; `result` → `TurnDone` с суммой токенов по шагам (`result.usage` накопительный за весь разговор — не брать) + `Notice` на каждый `denied_actions`; `result` с `status: ERROR`, кроме `finished_reason: interrupted`, → `AgentFailed(error)`; невалидный JSON → пусто (без исключения). Форматы — `Docs/agent-probe-notes.md`.
 
-- [ ] **Step 1: Тесты на фикстурах:** `test_init_maps_conversation_id`, `test_result_maps_turn_done`, `test_garbage_line_ignored`, `test_soft_deny_becomes_notice` (фикстура `permission_soft_deny`), `test_turn_tokens_not_cumulative` (фикстура `resume`: токены хода меньше `result.usage`), `test_interrupted_is_not_failure` (фикстура `interrupted_ctrl_break`), `test_process_crash_emits_failed` (подмена команды на `python -c "import sys; sys.exit(3)"` → `AgentFailed`).
-- [ ] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
-- [ ] **Step 5: [Windows]** ручная проба, как в 1.4.
-- [ ] **Step 6: Commit** `feat: antigravity cli session`.
+- [x] **Step 1: Тесты на фикстурах:** `test_init_maps_conversation_id`, `test_result_maps_turn_done`, `test_garbage_line_ignored`, `test_soft_deny_becomes_notice` (фикстура `permission_soft_deny`), `test_turn_tokens_not_cumulative` (фикстура `resume`: токены хода меньше `result.usage`), `test_interrupted_is_not_failure` (фикстура `interrupted_ctrl_break`), `test_process_crash_emits_failed` (подмена команды на `python -c "import sys; sys.exit(3)"` → `AgentFailed`).
+- [x] **Step 2: FAIL. Step 3: реализовать. Step 4: PASS.**
+- [x] **Step 5: [Windows]** ручная проба, как в 1.4.
+- [x] **Step 6: Commit** `feat: antigravity cli session`.
 
 ---
 
