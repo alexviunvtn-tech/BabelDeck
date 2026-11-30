@@ -407,7 +407,7 @@ def apply_theme(app: QApplication, theme: Theme) -> None             # шриф�
 **Interfaces:**
 - Produces: `PermissionCard(QFrame)` (objectName `PermissionCard`): `__init__(request_id, tool, summary)`; кнопки `Allow once`, `Allow in this chat`, `Deny` (objectName `AllowOnceButton`, `AllowChatButton`, `DenyButton`); сигнал `decided(str request_id, str decision)`; после решения карточка блокируется и показывает выбор.
 
-- [ ] **Step 1: Тесты:** `test_each_button_emits_decision`, `test_card_locks_after_decision`. **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: permission card`.
+- [x] **Step 1: Тесты:** `test_each_button_emits_decision`, `test_card_locks_after_decision`. **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat: permission card`.
 
 ### Task 2.5: Связывание: чаты работают параллельно
 
