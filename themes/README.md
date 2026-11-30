@@ -49,6 +49,14 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `EmptyHint` | hint shown when no chat is open |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewChannelDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
+| `ChannelView` | the open channel: header, feed, composer |
+| `ChannelHeader`, `ChannelTitle` | channel header and its `# name` (tooltip: project folder) |
+| `BriefButton`, `TasksButton`, `NewThreadButton` | header buttons |
+| `ChannelFeed` | the channel feed's inner area |
+| `FeedOrder`, `FeedNote`, `FeedSummary`, `FeedStatus` | feed items: order to an agent, note, agent's result, task status change |
+| `FeedText` | text of a feed item |
+| `ThreadPreview` | thread button under an order; property `status` = `todo` / `working` / `needs_review` / `done` |
+| `OpenThreadButton` | "Open thread #N" under a result |
 | `ChatView`, `ChatFeed` | message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |

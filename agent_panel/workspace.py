@@ -134,7 +134,7 @@ class Workspace(QObject):
         """A todo task gets a new thread; its title is the order, sent in English once translated."""
         task = self._store.task(task_id)
         chat = self._open(task.channel_id, agent, task.title, task.title, None, task_id)
-        self._translate(task.title, lambda en: self._send_if_alive(chat.id, en or task.title, task.title))
+        self.translate(task.title, lambda en: self._send_if_alive(chat.id, en or task.title, task.title))
         return chat.id
 
     def _send_if_alive(self, chat_id: int, body_en: str, body_ru: str) -> None:
@@ -173,7 +173,7 @@ class Workspace(QObject):
         if self._brief_jobs.get(channel_id) != ch.brief_ru:
             source = ch.brief_ru
             self._brief_jobs[channel_id] = source
-            self._translate(source, lambda en: self._on_brief(channel_id, source, en), f"brief:{channel_id}")
+            self.translate(source, lambda en: self._on_brief(channel_id, source, en), f"brief:{channel_id}")
         return None, False
 
     def brief_state(self, channel_id: int) -> Literal["empty", "translated", "translating", "failed"]:
@@ -254,7 +254,8 @@ class Workspace(QObject):
 
     # ------------------------------------------------------------ own translations
 
-    def _translate(self, text_ru: str, then: Callable[[str | None], None], kind: str = "ws") -> None:
+    def translate(self, text_ru: str, then: Callable[[str | None], None], kind: str = "ws") -> None:
+        """Russian -> English on the shared worker; then(result) runs in the GUI thread, result None on failure."""
         self._n += 1
         job = f"{kind}:{self._n}"
         self._jobs[job] = then

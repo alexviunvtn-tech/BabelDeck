@@ -1,0 +1,182 @@
+from pathlib import Path
+
+import pytest
+from PySide6.QtWidgets import QLabel, QPushButton, QWidget
+
+from agent_panel.store import Store
+from agent_panel.translate.worker import TranslationWorker
+from agent_panel.ui.channel_view import ChannelView
+from agent_panel.ui.theme import load_theme
+from agent_panel.workspace import Workspace
+from conftest import FakeTranslator
+from fakes import REPLY, FakeSession
+
+
+@pytest.fixture
+def env(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    store.set_setting("preview", "0")
+    worker = TranslationWorker(FakeTranslator())
+    worker.start()
+    sessions = []
+
+    def session_factory(chat, _store):
+        def make(chat_id, cwd, sid):
+            s = FakeSession(chat_id, cwd, sid, REPLY)
+            sessions.append(s)
+            return s
+        return make
+
+    ws = Workspace(store, worker, load_theme("default"), session_factory=session_factory)
+    ch = store.add_channel("game", Path("E:/Game"))
+
+    def view():
+        v = ChannelView(ch.id, store, ws, load_theme("default"))
+        qtbot.addWidget(v)
+        return v
+
+    yield store, ws, ch, view, sessions
+    ws.shutdown()
+    worker.shutdown()
+
+
+def items(view, name):
+    return [w for w in view.feed_widget.findChildren(QWidget, name)]
+
+
+def test_header_shows_channel(env):
+    store, ws, ch, view, _ = env
+    v = view()
+    assert v.objectName() == "ChannelView"
+    header = v.findChild(QWidget, "ChannelHeader")
+    assert header.findChild(QLabel, "ChannelTitle").text() == "# game"
+    assert header.findChild(QLabel, "ChannelTitle").toolTip() == str(Path("E:/Game"))
+    for name in ("BriefButton", "TasksButton", "NewThreadButton"):
+        assert header.findChild(QPushButton, name) is not None
+    assert v.header.bookmarks_slot is not None
+
+
+def test_feed_renders_kinds(env):
+    store, ws, ch, view, _ = env
+    chat = store.add_chat(ch.id, "t", "claude")
+    store.add_feed(ch.id, "note", text_ru="заметка")
+    store.add_feed(ch.id, "order", chat.id, text_ru="@claude почини")
+    store.add_feed(ch.id, "summary", chat.id, text_ru="готово", text_en="done")
+    store.add_feed(ch.id, "status", chat.id, text_ru="✓ Done: почини")
+    store.add_feed(ch.id, "summary", chat.id, text_en="only english")
+    v = view()
+    assert [w.objectName() for w in v.feed_items()] == ["FeedNote", "FeedOrder", "FeedSummary", "FeedStatus",
+                                                       "FeedSummary"]
+    texts = [w.findChild(QLabel, "FeedText").text() for w in v.feed_items()]
+    assert texts == ["заметка", "@claude почини", "готово", "✓ Done: почини", "only english"]
+
+
+def test_thread_preview_shows_status_and_replies(env):
+    store, ws, ch, view, _ = env
+    chat = store.add_chat(ch.id, "t", "agy")
+    store.add_task(ch.id, "почини", "agy", chat.id, "needs_review")
+    store.add_feed(ch.id, "order", chat.id, text_ru="@agy почини")
+    for _ in range(2):
+        store.add_message(chat.id, "agent", text_en="x")
+    v = view()
+    preview = v.findChild(QPushButton, "ThreadPreview")
+    assert preview.property("status") == "needs_review"
+    assert f"#{chat.id}" in preview.text() and "needs review" in preview.text() and "2 replies" in preview.text()
+
+
+def test_click_preview_requests_thread(env, qtbot):
+    store, ws, ch, view, _ = env
+    chat = store.add_chat(ch.id, "t", "agy")
+    store.add_feed(ch.id, "order", chat.id, text_ru="@agy почини")
+    store.add_feed(ch.id, "summary", chat.id, text_ru="готово")
+    v = view()
+    with qtbot.waitSignal(v.thread_requested, timeout=1000) as sig:
+        v.findChild(QPushButton, "ThreadPreview").click()
+    assert sig.args == [chat.id]
+    with qtbot.waitSignal(v.thread_requested, timeout=1000) as sig:
+        v.findChild(QWidget, "FeedSummary").findChild(QPushButton, "OpenThreadButton").click()
+    assert sig.args == [chat.id]
+
+
+def test_unknown_agent_blocked_with_hint(env):
+    store, ws, ch, view, sessions = env
+    v = view()
+    v.composer.edit.setPlainText("@codex сделай")
+    v.composer.send_button.click()
+    assert v.composer.hint_label.text() == "Unknown agent @codex. Use @claude or @agy."
+    assert not v.composer.hint_label.isHidden()
+    assert store.feed(ch.id) == [] and sessions == []
+    v.composer.edit.setPlainText("письмо a@claude.ai")  # not first word: a note
+    v.composer.send_button.click()
+    assert v.composer.hint_label.isHidden()
+
+
+def test_missing_ref_blocked_with_hint(env):
+    store, ws, ch, view, sessions = env
+    v = view()
+    v.composer.edit.setPlainText("@claude смотри #999")
+    v.composer.send_button.click()
+    assert v.composer.hint_label.text() == "Thread #999 not found"
+    assert store.chats(ch.id) == []
+
+
+def test_post_parses_russian_original(env, qtbot):
+    store, ws, ch, view, sessions = env
+    old = store.add_chat(ch.id, "old", "agy")
+    store.add_message(old.id, "agent", text_en="Wheel is in Car.cpp")
+    v = view()
+    v.composer.send_requested.emit("claude fix the wheel, see №12", f"@claude почини колесо, см. #{old.id}")
+    [chat] = [c for c in store.chats(ch.id) if c.id != old.id]
+    assert chat.agent == "claude"
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
+    prompt = sessions[0].sent[0]
+    assert f"Context from thread #{old.id} (Antigravity)" in prompt
+    assert prompt.endswith("Task:\nfix the wheel, see №12")
+    assert [w.objectName() for w in v.feed_items()] == ["FeedOrder"]  # the view refreshed after posting
+
+
+def test_note_posted_without_agent(env):
+    store, ws, ch, view, sessions = env
+    v = view()
+    v.composer.send_requested.emit("just a note", "просто заметка")
+    assert [w.objectName() for w in v.feed_items()] == ["FeedNote"] and sessions == []
+
+
+def test_completer_offers_agents_and_threads(env):
+    store, ws, ch, view, _ = env
+    chat = store.add_chat(ch.id, "Fix wheel", "claude")
+    v = view()
+    assert v.composer.completion_items() == ["@claude", "@agy", f"#{chat.id} Fix wheel"]
+    v.composer.edit.setPlainText("смотри #")
+    cursor = v.composer.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    v.composer.edit.setTextCursor(cursor)
+    v.composer.insert_completion(f"#{chat.id} Fix wheel")
+    assert v.composer.edit.toPlainText() == f"смотри #{chat.id} "
+    v.composer.edit.setPlainText("@cl")
+    v.composer.edit.setTextCursor(v.composer.edit.textCursor())
+    cursor = v.composer.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    v.composer.edit.setTextCursor(cursor)
+    assert v.composer.completion_prefix() == "@cl"
+    v.composer.insert_completion("@claude")
+    assert v.composer.edit.toPlainText() == "@claude "
+
+
+def test_tasks_button_counts_open_tasks(env):
+    store, ws, ch, view, _ = env
+    store.add_task(ch.id, "a")
+    store.add_task(ch.id, "b", status="needs_review")
+    store.add_task(ch.id, "c", status="done")
+    v = view()
+    assert v.findChild(QPushButton, "TasksButton").text() == "Tasks (2)"
+    store.add_task(ch.id, "d", status="working")
+    v.refresh()
+    assert v.findChild(QPushButton, "TasksButton").text() == "Tasks (3)"
+
+
+def test_refresh_on_workspace_activity(env, qtbot):
+    store, ws, ch, view, _ = env
+    v = view()
+    ws.post(ch.id, "@claude go", "@claude иди")
+    qtbot.waitUntil(lambda: "FeedSummary" in [w.objectName() for w in v.feed_items()], timeout=3000)

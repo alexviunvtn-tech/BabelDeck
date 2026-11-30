@@ -324,7 +324,7 @@ class Workspace(QObject):
   - composer канала: `Composer(validate=lambda t: …parse_order/check_refs…, completions=…)`; `send_requested(text_en, text_ru)` → `workspace.post(channel_id, text_en, text_ru)`. Агент и ссылки `post` берёт **только из русского оригинала** (переводчик может исказить `#12`). Если там было @упоминание, из `text_en` удаляется первое слово (`@claude` или `claude`), остаток — `body_en`;
   - `refresh()` перечитывает ленту и счётчики. Вызывается по `workspace.activity_changed` и по сигналам контроллеров.
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_feed_renders_kinds`;
   - `test_thread_preview_shows_status_and_replies`;
   - `test_click_preview_requests_thread`;
@@ -333,7 +333,7 @@ class Workspace(QObject):
   - `test_post_parses_russian_original` (`text_en` с искажённым `№12` и `claude` без `@` → тред `claude`, ссылка 12, в `body_en` нет слова `claude` в начале);
   - `test_completer_offers_agents_and_threads`;
   - `test_tasks_button_counts_open_tasks` (не `done`).
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): channel view with feed and mentions`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): channel view with feed and mentions`.
 
 ### Task C3: Панель треда и split view
 

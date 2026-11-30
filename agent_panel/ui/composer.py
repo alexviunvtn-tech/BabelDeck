@@ -1,9 +1,9 @@
 """Input line: Russian text -> (translation preview) -> English sent to the agent."""
 from typing import Callable, Literal
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCompleter, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from agent_panel.store import Store
 from agent_panel.translate.pipeline import needs_translation
@@ -18,12 +18,15 @@ class Composer(QWidget):
     send_requested = Signal(str, str)     # text_en, text_ru
     stop_requested = Signal()
 
-    def __init__(self, store: Store, theme: Theme, validate: Callable[[str], str | None] | None = None):
-        """validate(text_ru) returns a hint to show instead of sending, or None."""
+    def __init__(self, store: Store, theme: Theme, validate: Callable[[str], str | None] | None = None,
+                 completions: Callable[[], list[str]] | None = None):
+        """validate(text_ru) returns a hint to show instead of sending, or None.
+        completions() gives '@agent' and '#12 title' items offered after '@' or '#'; only the token is inserted."""
         super().__init__()
         self.setObjectName("Composer")
         self._store = store
         self._validate = validate
+        self._completions = completions
         self.mode: Mode = "edit_ru"
         self._original_ru = ""
 
@@ -49,6 +52,12 @@ class Composer(QWidget):
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_requested)
         QShortcut(QKeySequence("Ctrl+Return"), self.edit, activated=self.send)
+        self.completer = QCompleter(self)
+        self.completer.setWidget(self.edit)
+        self.completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.completer.activated.connect(self.insert_completion)
+        if completions is not None:
+            self.edit.textChanged.connect(self._update_completer)
 
         self.failure_bar = QFrame()
         self.failure_bar.setObjectName("TranslationFailureBar")
@@ -127,6 +136,37 @@ class Composer(QWidget):
         if not self._blocked(self._original_ru):
             self.failure_bar.hide()
             self._emit_send(self._original_ru, self._original_ru)
+
+    def completion_items(self) -> list[str]:
+        return self._completions() if self._completions else []
+
+    def completion_prefix(self) -> str:
+        """The '@…' or '#…' token right before the cursor, else ''."""
+        before = self.edit.toPlainText()[: self.edit.textCursor().position()]
+        token = before.split()[-1] if before and not before[-1].isspace() else ""
+        return token if token[:1] in ("@", "#") else ""
+
+    def insert_completion(self, item: str) -> None:
+        cursor = self.edit.textCursor()
+        for _ in self.completion_prefix():
+            cursor.deletePreviousChar()
+        cursor.insertText(item.split()[0] + " ")
+        self.edit.setTextCursor(cursor)
+        self.completer.popup().hide()
+
+    def _update_completer(self) -> None:
+        prefix = self.completion_prefix()
+        if not prefix:
+            self.completer.popup().hide()
+            return
+        self.completer.setModel(QStringListModel(self.completion_items(), self.completer))
+        self.completer.setCompletionPrefix(prefix)
+        if self.completer.completionCount():
+            rect = self.edit.cursorRect()
+            rect.setWidth(260)
+            self.completer.complete(rect)
+        else:
+            self.completer.popup().hide()
 
     def _blocked(self, text_ru: str) -> bool:
         hint = self._validate(text_ru) if self._validate else None

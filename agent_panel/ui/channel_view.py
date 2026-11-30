@@ -1,0 +1,169 @@
+"""A channel (project): header with Brief, Tasks, bookmarks; the feed of orders, notes and results; the composer.
+'@claude …' / '@agy …' as the first word opens a thread; any other message is a note for Master."""
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
+from agent_panel.orders import AGENT_ALIASES, OrderError, check_refs, parse_order
+from agent_panel.store import FeedItem, Store
+from agent_panel.workspace import Workspace
+
+from .composer import Composer
+from .dialogs import NewThreadDialog
+from .theme import Theme
+
+_FEED_NAMES = {"order": "FeedOrder", "note": "FeedNote", "summary": "FeedSummary", "status": "FeedStatus"}
+_STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs review", "done": "done"}
+
+
+def _text(name: str, text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName(name)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return label
+
+
+class ChannelHeader(QFrame):
+    def __init__(self, theme: Theme):
+        super().__init__()
+        self.setObjectName("ChannelHeader")
+        self.title = QLabel()
+        self.title.setObjectName("ChannelTitle")
+        self.brief_button = QPushButton("Brief")
+        self.brief_button.setObjectName("BriefButton")
+        self.brief_button.setIcon(theme.icon("brief"))
+        self.tasks_button = QPushButton("Tasks")
+        self.tasks_button.setObjectName("TasksButton")
+        self.tasks_button.setIcon(theme.icon("task"))
+        self.new_thread_button = QPushButton("New thread")
+        self.new_thread_button.setObjectName("NewThreadButton")
+        self.new_thread_button.setIcon(theme.icon("thread"))
+        self.bookmarks_slot = QHBoxLayout()  # the bookmarks bar goes here
+        top = QHBoxLayout()
+        top.addWidget(self.title, 1)
+        for b in (self.brief_button, self.tasks_button, self.new_thread_button):
+            top.addWidget(b)
+        lay = QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addLayout(self.bookmarks_slot)
+
+
+class ChannelView(QWidget):
+    thread_requested = Signal(int)  # chat_id
+    brief_requested = Signal(int)  # channel_id
+    tasks_requested = Signal(int)  # channel_id
+
+    def __init__(self, channel_id: int, store: Store, workspace: Workspace, theme: Theme):
+        super().__init__()
+        self.setObjectName("ChannelView")
+        self.channel_id = channel_id
+        self._store, self._ws, self._theme = store, workspace, theme
+
+        self.header = ChannelHeader(theme)
+        self.header.brief_button.clicked.connect(lambda: self.brief_requested.emit(channel_id))
+        self.header.tasks_button.clicked.connect(lambda: self.tasks_requested.emit(channel_id))
+        self.header.new_thread_button.clicked.connect(self._new_thread)
+
+        self.feed_widget = QWidget()
+        self.feed_widget.setObjectName("ChannelFeed")
+        self._feed = QVBoxLayout(self.feed_widget)
+        self._feed.addStretch(1)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setWidget(self.feed_widget)
+
+        self.composer = Composer(store, theme, validate=self.validate, completions=self.completions)
+        self.composer.edit.setPlaceholderText("Message… @claude or @agy first gives an order (Ctrl+Enter to send)")
+        self.composer.translate_requested.connect(self._translate)
+        self.composer.send_requested.connect(self._post)
+        self.composer.stop_button.hide()  # stopping happens in a thread
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.header)
+        lay.addWidget(self._scroll, 1)
+        lay.addWidget(self.composer)
+        workspace.activity_changed.connect(self.refresh)
+        self.refresh()
+
+    # ------------------------------------------------------------ public
+
+    def refresh(self) -> None:
+        if not self._store.channel_exists(self.channel_id):
+            return  # deleted; the window drops this view
+        ch = self._store.channel(self.channel_id)
+        self.header.title.setText(f"# {ch.name}")
+        self.header.title.setToolTip(str(ch.path))
+        open_tasks = [t for t in self._store.tasks(self.channel_id) if t.status != "done"]
+        self.header.tasks_button.setText(f"Tasks ({len(open_tasks)})")
+        while self._feed.count() > 1:  # keep the stretch at the end
+            self._feed.takeAt(0).widget().deleteLater()
+        for item in self._store.feed(self.channel_id):
+            self._feed.insertWidget(self._feed.count() - 1, self._item(item))
+        self._scroll.verticalScrollBar().setValue(self._scroll.verticalScrollBar().maximum())
+
+    def feed_items(self) -> list[QWidget]:
+        return [self._feed.itemAt(i).widget() for i in range(self._feed.count() - 1)]
+
+    def validate(self, text_ru: str) -> str | None:
+        try:
+            check_refs(parse_order(text_ru), self._store, self.channel_id)
+        except OrderError as e:
+            return str(e)
+        return None
+
+    def completions(self) -> list[str]:
+        agents = [f"@{a}" for a in dict.fromkeys(AGENT_ALIASES.values())]
+        return agents + [f"#{c.id} {c.title}" for c in self._store.chats(self.channel_id)]
+
+    # ------------------------------------------------------------ feed items
+
+    def _item(self, item: FeedItem) -> QWidget:
+        frame = QFrame()
+        frame.setObjectName(_FEED_NAMES[item.kind])
+        lay = QVBoxLayout(frame)
+        lay.addWidget(_text("FeedText", item.text_ru if item.text_ru is not None else item.text_en or ""))
+        if item.chat_id is not None and self._store.chat_exists(item.chat_id):
+            if item.kind == "order":
+                lay.addWidget(self._preview(item.chat_id))
+            elif item.kind == "summary":
+                link = QPushButton(f"Open thread #{item.chat_id}")
+                link.setObjectName("OpenThreadButton")
+                link.clicked.connect(lambda _=False, c=item.chat_id: self.thread_requested.emit(c))
+                lay.addWidget(link, 0, Qt.AlignLeft)
+        return frame
+
+    def _preview(self, chat_id: int) -> QPushButton:
+        chat = self._store.chat(chat_id)
+        task = self._store.task_for_chat(chat_id)
+        status = task.status if task else "working"
+        n = self._store.reply_count(chat_id)
+        button = QPushButton(f"#{chat_id} {chat.title}  ·  {_STATUS_TEXT[status]}  ·  "
+                             f"{n} {'reply' if n == 1 else 'replies'}")
+        button.setObjectName("ThreadPreview")
+        button.setProperty("status", status)
+        button.setIcon(self._theme.icon(chat.agent))
+        button.clicked.connect(lambda: self.thread_requested.emit(chat_id))
+        return button
+
+    # ------------------------------------------------------------ sending
+
+    def _translate(self, text_ru: str) -> None:
+        self._ws.translate(text_ru, self._on_translated)
+
+    def _on_translated(self, text_en: str | None) -> None:
+        if text_en is None:
+            self.composer.translation_failed("the translator is not available")
+        else:
+            self.composer.set_translation(text_en)
+
+    def _post(self, text_en: str, text_ru: str) -> None:
+        self._ws.post(self.channel_id, text_en, text_ru)
+        self.refresh()
+
+    def _new_thread(self) -> None:
+        dialog = NewThreadDialog(self._theme, self)
+        if dialog.exec():
+            agent, text = dialog.values()
+            self.composer.edit.setPlainText(f"@{agent} {text}")
+            self.composer.send()  # the same path as typing it: validation, translation, preview

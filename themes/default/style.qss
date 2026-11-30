@@ -48,6 +48,19 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #StatusBadge[status="new"] { background: {{colors.accent2}}; }
 #StatusBadge[status="idle"] { background: transparent; }
 
+/* ---- channel ---- */
+#ChannelHeader { background: {{colors.panel}}; border-bottom: 1px solid {{colors.border}}; }
+#ChannelTitle { font-weight: bold; font-size: {{fonts.size}}pt; }
+#FeedOrder { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 6px; }
+#FeedNote { border-left: 3px solid {{colors.text_dim}}; padding-left: 6px; }
+#FeedSummary { background: {{colors.agent_bubble}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; padding: 6px; }
+#FeedStatus #FeedText { color: {{colors.text_dim}}; }
+#ThreadPreview { text-align: left; }
+#ThreadPreview[status="working"] { border-color: {{colors.accent}}; }
+#ThreadPreview[status="needs_review"] { border-color: {{colors.warn}}; }
+#ThreadPreview[status="done"] { border-color: {{colors.ok}}; color: {{colors.text_dim}}; }
+#OpenThreadButton { background: transparent; border: none; color: {{colors.accent}}; padding: 0; }
+
 /* ---- chat ---- */
 #ChatView { background: {{colors.bg}}; }
 #UserBubble { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 8px; }
