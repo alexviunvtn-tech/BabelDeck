@@ -280,3 +280,61 @@ def test_bookmarks_crud(tmp_path):
     assert [(b.title, b.target) for b in s.bookmarks(ch.id)] == [("repo", "https://example.com"), ("folder", "E:/Game")]
     s.delete_bookmark(b1.id)
     assert [b.id for b in s.bookmarks(ch.id)] == [b2.id]
+
+
+# ------------------------------------------------------------ A3: search
+
+
+def test_search_cyrillic_case_insensitive(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = s.add_chat(_ch(s).id, "t", "claude")
+    m = s.add_message(t.id, "user", text_ru="почини колесо", text_en="fix the wheel")
+    [hit] = s.search("Колесо")
+    assert (hit.kind, hit.chat_id, hit.item_id) == ("message", t.id, m.id)
+
+
+def test_search_special_chars_literal(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    s.add_feed(ch.id, "note", text_ru="прогресс 1000")
+    pct = s.add_feed(ch.id, "note", text_ru="готово на 100%")
+    s.add_task(ch.id, "rename snakeXcase")
+    snake = s.add_task(ch.id, "rename snake_case")
+    assert [(h.kind, h.item_id) for h in s.search("100%")] == [("feed", pct.id)]
+    assert [(h.kind, h.item_id) for h in s.search("snake_case")] == [("task", snake.id)]
+
+
+def test_search_both_languages(tmp_path):
+    s = Store(tmp_path / "p.db")
+    ch = _ch(s)
+    t = s.add_chat(ch.id, "t", "claude")
+    s.add_message(t.id, "agent", text_ru="готово", text_en="Wheel fixed")
+    s.set_brief(ch.id, "Цели: колесо")
+    assert [h.kind for h in s.search("wheel")] == ["message"]
+    [brief] = s.search("цели")
+    assert (brief.kind, brief.channel_id, brief.chat_id) == ("brief", ch.id, None)
+
+
+def test_search_skips_archived_channels(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b = _ch(s, "a"), _ch(s, "b")
+    for ch in (a, b):
+        s.add_message(s.add_chat(ch.id, "t", "claude").id, "user", text_ru="колесо")
+    s.set_channel_archived(b.id, True)
+    assert [h.channel_id for h in s.search("колесо")] == [a.id]
+
+
+def test_search_newest_first_and_limit(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = s.add_chat(_ch(s).id, "t", "claude")
+    ids = [s.add_message(t.id, "user", text_ru=f"колесо {i}").id for i in range(3)]
+    assert [h.item_id for h in s.search("колесо")] == ids[::-1]
+    assert len(s.search("колесо", limit=2)) == 2
+
+
+def test_snippet_contains_match(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = s.add_chat(_ch(s).id, "t", "claude")
+    s.add_message(t.id, "agent", text_en="a" * 500 + " NEEDLE " + "b" * 500)
+    [hit] = s.search("needle")
+    assert "NEEDLE" in hit.snippet and len(hit.snippet) <= 120

@@ -167,8 +167,8 @@ FeedKind = Literal["order", "note", "summary", "status"]
 **Interfaces:**
 - Produces: `@dataclass SearchHit(kind: Literal["message","feed","task","brief"], channel_id: int, chat_id: int | None, item_id: int, snippet: str)`; `Store.search(query: str, limit: int = 50) -> list[SearchHit]` — сначала новые. Сравнение через зарегистрированную SQLite-функцию `cf(text) = text.casefold()` и `instr(cf(col), cf(?)) > 0` (не `LIKE`, чтобы `%` и `_` искались буквально). Ищется в `text_ru` и `text_en` сообщений и ленты, `title` задач, `brief_ru` каналов. Архивные каналы исключаются. `snippet` — до 120 символов вокруг совпадения.
 
-- [ ] **Step 1: Тесты:** `test_search_cyrillic_case_insensitive` (`Колесо` находит `колесо`); `test_search_special_chars_literal` (`100%` не находит `1000`, `snake_case` находит только себя); `test_search_both_languages`; `test_search_skips_archived_channels`; `test_snippet_contains_match`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(store): search`.
+- [x] **Step 1: Тесты:** `test_search_cyrillic_case_insensitive` (`Колесо` находит `колесо`); `test_search_special_chars_literal` (`100%` не находит `1000`, `snake_case` находит только себя); `test_search_both_languages`; `test_search_skips_archived_channels`; `test_snippet_contains_match`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(store): search`.
 
 ---
 

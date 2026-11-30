@@ -105,6 +105,40 @@ class Bookmark:
     target: str
 
 
+@dataclass
+class SearchHit:
+    kind: Literal["message", "feed", "task", "brief"]
+    channel_id: int
+    chat_id: int | None
+    item_id: int
+    snippet: str
+
+
+def _snippet(text: str, query: str, width: int = 120) -> str:
+    at = max(text.casefold().find(query.casefold()), 0)
+    start = max(0, min(at - width // 3, len(text) - width))
+    return " ".join(text[start:start + width].split())
+
+
+# instr over cf() instead of LIKE: '%' and '_' are searched literally, Cyrillic case folds too
+_SEARCH = """
+SELECT 'message', c.channel_id, m.chat_id, m.id, m.text_ru, m.text_en, m.created_at FROM messages m
+  JOIN chats c ON c.id = m.chat_id JOIN channels ch ON ch.id = c.channel_id
+  WHERE ch.archived = 0 AND (instr(cf(m.text_ru), cf(:q)) > 0 OR instr(cf(m.text_en), cf(:q)) > 0)
+UNION ALL
+SELECT 'feed', f.channel_id, f.chat_id, f.id, f.text_ru, f.text_en, f.created_at FROM feed f
+  JOIN channels ch ON ch.id = f.channel_id
+  WHERE ch.archived = 0 AND (instr(cf(f.text_ru), cf(:q)) > 0 OR instr(cf(f.text_en), cf(:q)) > 0)
+UNION ALL
+SELECT 'task', t.channel_id, t.chat_id, t.id, t.title, NULL, t.updated_at FROM tasks t
+  JOIN channels ch ON ch.id = t.channel_id WHERE ch.archived = 0 AND instr(cf(t.title), cf(:q)) > 0
+UNION ALL
+SELECT 'brief', ch.id, NULL, ch.id, ch.brief_ru, NULL, '' FROM channels ch
+  WHERE ch.archived = 0 AND instr(cf(ch.brief_ru), cf(:q)) > 0
+ORDER BY 7 DESC, 4 DESC LIMIT :limit
+"""
+
+
 def _set_clause(fields: dict, allowed: set[str]) -> str:
     unknown = set(fields) - allowed
     if unknown:  # names go into SQL text, so only known columns are allowed
@@ -126,6 +160,7 @@ class Store:
     def __init__(self, db_path: Path):
         self._lock = threading.Lock()
         self._db = sqlite3.connect(db_path, check_same_thread=False)
+        self._db.create_function("cf", 1, lambda t: t.casefold() if isinstance(t, str) else t, deterministic=True)
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         if version == 1:  # v1 had the agent on the channel: no automatic merge, keep a copy and start clean
             shutil.copy2(db_path, Path(str(db_path) + ".v1.bak"))
@@ -309,3 +344,15 @@ class Store:
 
     def delete_bookmark(self, bookmark_id: int) -> None:
         self._q("DELETE FROM bookmarks WHERE id = ?", (bookmark_id,))
+
+    # ------------------------------------------------------------ search
+
+    def search(self, query: str, limit: int = 50) -> list[SearchHit]:
+        """Newest first, across live channels: messages and feed (both languages), task titles, briefs."""
+        if not query.strip():
+            return []
+        hits = []
+        for kind, channel_id, chat_id, item_id, ru, en, _ in self._q(_SEARCH, {"q": query, "limit": limit}):
+            text = next(t for t in (ru, en) if t and query.casefold() in t.casefold())
+            hits.append(SearchHit(kind, channel_id, chat_id, item_id, _snippet(text, query)))
+        return hits
