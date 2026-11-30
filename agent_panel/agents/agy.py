@@ -136,8 +136,8 @@ class AgySession(AgentSession):
             self._stopping = False
         except OSError as e:  # binary missing, or the process died before we wrote
             self._proc = None
+            self._after_turn()  # state first, so `busy` is already right when the failure arrives
             self.event.emit(AgentFailed(self.chat_id, f"Cannot run agy: {e}"))
-            self._after_turn()
 
     def _spawn(self) -> None:
         cmd = self._command + FLAGS + (["--conversation", self.session_id] if self.session_id else [])
@@ -153,6 +153,9 @@ class AgySession(AgentSession):
 
     def _after_turn(self) -> None:
         self._in_turn = False
+        if self._stopping and self._proc is not None:
+            return  # a stopped process exits next; queued turns start on a new one in _read
+        self._stopping = False
         if self._queue:
             self._start_next()
         else:
@@ -175,10 +178,13 @@ class AgySession(AgentSession):
             if proc is not self._proc:
                 return  # closed on purpose
             self._proc = None
+            event = None
             if self._in_turn:
                 if self._stopping:
-                    self.event.emit(Notice(self.chat_id, "Stopped."))
+                    event = Notice(self.chat_id, "Stopped.")
                 else:
                     tail = " ".join(l.strip() for l in stderr if l.strip())[-300:]
-                    self.event.emit(AgentFailed(self.chat_id, f"agy exited with code {code}. {tail}".strip()))
-                self._after_turn()
+                    event = AgentFailed(self.chat_id, f"agy exited with code {code}. {tail}".strip())
+            self._after_turn()  # starts a queued turn on a new process, or clears `busy`
+            if event is not None:
+                self.event.emit(event)

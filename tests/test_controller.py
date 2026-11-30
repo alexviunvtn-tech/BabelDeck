@@ -230,3 +230,15 @@ def test_history_shown_on_open(qtbot, env):
     reopened = ChatController(c.chat, c.channel, store, c._worker, lambda *a: None, load_theme("default"))
     qtbot.addWidget(reopened.widget)
     assert len(reopened.view.message_ids()) == 2
+
+
+def test_missing_agy_binary_leaves_chat_idle(qtbot, env):
+    from agent_panel.agents.agy import AgySession
+    store, make = env
+    c, _, statuses = make()
+    c._factory = lambda chat_id, cwd, sid: AgySession(chat_id, cwd, sid, command=[r"Z:\nope\agy.exe"])
+    c.set_active(True)
+    c.composer.send_requested.emit("x", "x")
+    qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.chat.id)), timeout=5000)
+    qtbot.wait(100)
+    assert statuses[-1] == "idle" and not c.composer.stop_button.isEnabled()

@@ -102,3 +102,15 @@ def test_broken_qss_falls_back_to_default(qapp, themes):
     apply_theme(qapp, t)
     assert any("style.qss" in w for w in t.warnings)
     assert qapp.styleSheet() == render_qss(load_theme("default", themes))
+
+
+@pytest.mark.parametrize("own, key", [({"fonts": {"size": "13px"}}, "fonts.size"),
+                                      ({"splash": True}, "splash"),
+                                      ({"splash": {"duration_ms": "fast"}}, "splash.duration_ms"),
+                                      ({"colors": {"accent": 5}}, "colors.accent")])
+def test_wrong_type_falls_back(qapp, themes, own, key):
+    write_json(themes / "custom" / "theme.json", own)
+    t = load_theme("custom", themes)
+    assert t.value(key) == load_theme("default", themes).value(key)
+    assert any(key in w for w in t.warnings)
+    apply_theme(qapp, t)  # must not raise

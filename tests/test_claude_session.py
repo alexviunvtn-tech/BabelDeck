@@ -184,7 +184,7 @@ def test_allow_in_chat_remembered(qtbot):
         s.answer_permission(asked.request_id, "chat")
         assert isinstance(fut.result(timeout=5), sdk.PermissionResultAllow)
 
-        second = ask(s, "Bash", {"command": "git log"})
+        second = ask(s, "Bash", {"command": "git status"})
         assert isinstance(second.result(timeout=5), sdk.PermissionResultAllow)
         assert len(got) == 1  # no second card
     finally:
@@ -229,3 +229,47 @@ def test_not_busy_when_turn_done_arrives(qtbot, session_with):
     s.send("x")
     qtbot.waitUntil(lambda: bool(seen), timeout=5000)
     assert seen == [False]
+
+
+def test_not_busy_when_failure_arrives(qtbot):
+    from PySide6.QtCore import Qt
+    s = ClaudeSession(7, Path("."), None, cli_path=r"Z:\nope\claude.exe")
+    seen = []
+    s.event.connect(lambda e: isinstance(e, AgentFailed) and seen.append(s.busy), Qt.DirectConnection)
+    try:
+        s.send("hi")
+        qtbot.waitUntil(lambda: bool(seen), timeout=15000)
+        assert seen == [False]
+    finally:
+        s.close()
+
+
+def test_card_gets_full_command(qtbot):
+    s = ClaudeSession(7, Path("."), None)
+    got = []
+    s.event.connect(got.append)
+    command = "cd build &&\n  make all && " + "x" * 200 + " | sh"
+    try:
+        ask(s, "Bash", {"command": command})
+        qtbot.waitUntil(lambda: bool(got), timeout=5000)
+        assert got[0].summary == command
+        s.answer_permission(got[0].request_id, "deny")
+    finally:
+        s.close()
+
+
+def test_allow_in_chat_is_per_command(qtbot):
+    s = ClaudeSession(7, Path("."), None)
+    got = []
+    s.event.connect(got.append)
+    try:
+        fut = ask(s, "Bash", {"command": "git status"})
+        qtbot.waitUntil(lambda: len(got) == 1, timeout=5000)
+        s.answer_permission(got[0].request_id, "chat")
+        fut.result(timeout=5)
+        other = ask(s, "Bash", {"command": "rm -rf build"})
+        qtbot.waitUntil(lambda: len(got) == 2, timeout=5000)  # a different command asks again
+        s.answer_permission(got[1].request_id, "deny")
+        assert isinstance(other.result(timeout=5), sdk.PermissionResultDeny)
+    finally:
+        s.close()

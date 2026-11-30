@@ -49,13 +49,16 @@ class AgentFailed:
     message: str
 
 
-def tool_summary(tool_input: dict, limit: int = 120) -> str:
-    """One short line for a tool call: the command or path if there is one, else the first text value."""
+def tool_summary(tool_input: dict, limit: int | None = 120) -> str:
+    """One short line for a tool call: the command or path if there is one, else the first text value.
+    limit=None returns that text untouched (for permission cards)."""
     for key in ("command", "CommandLine", "file_path", "Path", "path", "pattern", "url", "query"):
         if isinstance(tool_input.get(key), str):
             text = tool_input[key]
             break
     else:
         text = next((v for v in tool_input.values() if isinstance(v, str)), "")
+    if limit is None:
+        return text
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"

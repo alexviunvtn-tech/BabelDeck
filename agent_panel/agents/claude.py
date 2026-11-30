@@ -48,7 +48,7 @@ class ClaudeSession(AgentSession):
         self._cli_path = cli_path
         self._client_factory = lambda options: sdk.ClaudeSDKClient(options=options)
         self._client = None
-        self._allowed_in_chat: set[str] = set()  # memory only, never written to Claude settings
+        self._allowed_in_chat: set[tuple[str, str]] = set()  # memory only, never written to Claude settings
         self._pending: dict[str, asyncio.Future] = {}
         self._turns = 0  # sent but not finished
         self._count_lock = threading.Lock()
@@ -123,8 +123,10 @@ class ClaudeSession(AgentSession):
                             finished = True
                         self.event.emit(e)
             except Exception as e:  # CLI missing, not logged in, process died: show it, keep the panel alive
-                self.event.emit(AgentFailed(self.chat_id, f"{type(e).__name__}: {e}"))
                 await self._drop_client()
+                self._finish_turn()  # state first, so `busy` is already right when the failure arrives
+                finished = True
+                self.event.emit(AgentFailed(self.chat_id, f"{type(e).__name__}: {e}"))
             finally:
                 if not finished:
                     self._finish_turn()
@@ -135,18 +137,21 @@ class ClaudeSession(AgentSession):
             self._busy = self._turns > 0
 
     async def _can_use_tool(self, tool_name: str, tool_input: dict, context):
-        if tool_name in self._allowed_in_chat:
+        # "Allow in this chat" covers this exact command or file, not every later use of the tool.
+        key = (tool_name, tool_summary(tool_input, limit=None))
+        if key in self._allowed_in_chat:
             return sdk.PermissionResultAllow(updated_input=tool_input)
         request_id = getattr(context, "tool_use_id", None) or uuid.uuid4().hex
         fut = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
-        self.event.emit(PermissionAsked(self.chat_id, request_id, tool_name, tool_summary(tool_input)))
+        # The card shows the full command: Master must see everything he allows.
+        self.event.emit(PermissionAsked(self.chat_id, request_id, tool_name, tool_summary(tool_input, limit=None)))
         try:
             decision = await fut
         finally:
             self._pending.pop(request_id, None)
         if decision == "chat":
-            self._allowed_in_chat.add(tool_name)
+            self._allowed_in_chat.add(key)
         if decision in ("once", "chat"):
             return sdk.PermissionResultAllow(updated_input=tool_input)
         return sdk.PermissionResultDeny(message="The user denied this action.")

@@ -3,6 +3,7 @@
 Echoes each prompt back as the agent's reply. A prompt containing "hang" never finishes (for stop tests).
 """
 import json
+import signal
 import sys
 import time
 
@@ -15,6 +16,15 @@ conv = "fake-conv-1"
 if "--conversation" in sys.argv:
     conv = sys.argv[sys.argv.index("--conversation") + 1]
 out({"event": "init", "conversation_id": conv, "init": {"cwd": "."}})
+
+
+def interrupted(*_):  # like real agy on CTRL_BREAK: a result line, then exit code 1
+    out({"event": "result", "result": {"conversation_id": conv, "status": "ERROR", "error": "interrupted",
+                                       "finished_reason": "interrupted"}})
+    sys.exit(1)
+
+
+signal.signal(getattr(signal, "SIGBREAK", signal.SIGINT), interrupted)
 for line in sys.stdin:
     msg = json.loads(line)
     text = msg["message"]["content"]

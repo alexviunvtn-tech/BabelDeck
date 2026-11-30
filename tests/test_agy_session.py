@@ -157,3 +157,26 @@ def test_not_busy_when_turn_done_arrives(qtbot, session):
     s.send("x")
     qtbot.waitUntil(lambda: bool(seen), timeout=10000)
     assert seen == [False]
+
+
+def test_stop_keeps_queued_message(qtbot, session):
+    s, got = session()
+    s.send("please hang")
+    qtbot.waitUntil(lambda: any(isinstance(e, SessionStarted) for e in got), timeout=10000)
+    s.send("queued")
+    s.stop_turn()
+    qtbot.waitUntil(lambda: any(isinstance(e, AgentText) and e.text_en.endswith("queued") for e in got),
+                    timeout=10000)
+    assert Notice(5, "Stopped.") in got
+    assert not any(isinstance(e, AgentFailed) for e in got)
+
+
+def test_not_busy_when_failure_arrives(qtbot):
+    from PySide6.QtCore import Qt
+    s = AgySession(5, Path("."), None, command=[r"Z:\nope\agy.exe"])
+    seen = []
+    s.event.connect(lambda e: isinstance(e, AgentFailed) and seen.append(s.busy), Qt.DirectConnection)
+    s.send("hi")
+    qtbot.waitUntil(lambda: bool(seen), timeout=5000)
+    assert seen == [False]
+    s.close()

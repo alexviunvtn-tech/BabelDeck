@@ -38,6 +38,14 @@ class Theme:
         return QIcon(str(p)) if p else QIcon()
 
 
+def _same_kind(default: Any, own: Any) -> bool:
+    if isinstance(default, bool):
+        return isinstance(own, bool)
+    if isinstance(default, (int, float)):
+        return isinstance(own, (int, float)) and not isinstance(own, bool)
+    return type(default) is type(own)
+
+
 def _merge(default: dict, own: dict, prefix: str, warnings: list[str]) -> dict:
     out = {}
     for key, dval in default.items():
@@ -45,7 +53,10 @@ def _merge(default: dict, own: dict, prefix: str, warnings: list[str]) -> dict:
         if key not in own:
             warnings.append(f"missing key {full}, taken from default")
             out[key] = dval
-        elif isinstance(dval, dict) and isinstance(own[key], dict):
+        elif not _same_kind(dval, own[key]):
+            warnings.append(f"key {full} has a wrong type, taken from default")
+            out[key] = dval
+        elif isinstance(dval, dict):
             out[key] = _merge(dval, own[key], f"{full}.", warnings)
         else:
             out[key] = own[key]

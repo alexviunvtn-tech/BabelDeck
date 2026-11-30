@@ -77,9 +77,9 @@ class ChatController(QObject):
             sid = next((c.agent_session_id for c in self._store.chats(self.channel.id) if c.id == self.chat.id), None)
             self._session = self._factory(self.chat.id, self.channel.path, sid)
             self._session.event.connect(self._on_event)
-        self._session.send(text_en)
-        self.composer.set_busy(True)
+        self.composer.set_busy(True)  # before send(): a failing send reports at once and sets idle
         self._set_status("working")
+        self._session.send(text_en)
 
     def _stop(self) -> None:
         if self._session is not None:
