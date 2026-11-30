@@ -467,10 +467,10 @@ class Workspace(QObject):
 **Files:**
 - Modify: `README.md`, `themes/README.md`, `CLAUDE.md`
 
-- [ ] **Step 1:** README: заголовок BabelDeck; раздел «Как вести проект»: канал = папка, Brief, `@claude` / `@agy`, `#N`, Tasks и правило «Done ставит только Master», Activity, поиск (`Ctrl+K`), закладки, split view, архив и удаление (что удаляется, а что нет), уведомления; заметка о миграции v1→v2 и файле `panel.db.v1.bak`.
-- [ ] **Step 2:** `themes/README.md` — все новые `objectName`, иконки и ключи `brand.*`. Тест `test_no_hardcoded_style` и `tests/test_security_rules.py` зелёные.
-- [ ] **Step 3:** `CLAUDE.md` — текущий план: этот файл.
-- [ ] **Step 4: Commit** `docs: BabelDeck v2`.
+- [x] **Step 1:** README: заголовок BabelDeck; раздел «Как вести проект»: канал = папка, Brief, `@claude` / `@agy`, `#N`, Tasks и правило «Done ставит только Master», Activity, поиск (`Ctrl+K`), закладки, split view, архив и удаление (что удаляется, а что нет), уведомления; заметка о миграции v1→v2 и файле `panel.db.v1.bak`.
+- [x] **Step 2:** `themes/README.md` — все новые `objectName`, иконки и ключи `brand.*`. Тест `test_no_hardcoded_style` и `tests/test_security_rules.py` зелёные.
+- [x] **Step 3:** `CLAUDE.md` — текущий план: этот файл.
+- [x] **Step 4: Commit** `docs: BabelDeck v2`.
 
 ---
 
