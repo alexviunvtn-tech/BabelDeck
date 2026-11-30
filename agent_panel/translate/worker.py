@@ -1,0 +1,47 @@
+"""One shared translation queue for all chats: jobs run strictly one at a time, FIFO."""
+import queue
+
+from PySide6.QtCore import QObject, QThread, Signal
+
+from .engine import Translator
+from .pipeline import translate_text
+
+_STOP = object()
+
+
+class _Loop(QThread):
+    def __init__(self, worker: "TranslationWorker"):
+        super().__init__()
+        self._worker = worker
+
+    def run(self) -> None:
+        self._worker._run()
+
+
+class TranslationWorker(QObject):
+    done = Signal(str, str)    # job_id, result
+    failed = Signal(str, str)  # job_id, error
+
+    def __init__(self, translator: Translator):
+        super().__init__()
+        self._tr = translator
+        self._jobs: queue.Queue = queue.Queue()
+        self._thread = _Loop(self)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def submit(self, job_id: str, text: str, src: str, dst: str) -> None:
+        self._jobs.put((job_id, text, src, dst))
+
+    def shutdown(self) -> None:
+        self._jobs.put(_STOP)
+        self._thread.wait()
+
+    def _run(self) -> None:
+        while (job := self._jobs.get()) is not _STOP:
+            job_id, text, src, dst = job
+            try:
+                self.done.emit(job_id, translate_text(self._tr, text, src, dst))
+            except Exception as e:  # one bad job must not stop the queue for every other chat
+                self.failed.emit(job_id, str(e))

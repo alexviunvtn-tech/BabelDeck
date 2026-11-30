@@ -279,8 +279,8 @@ def test_code_untouched():
 - Consumes: `translate_text`, `Translator`.
 - Produces: `class TranslationWorker(QObject)`: `__init__(translator: Translator)`; `start() -> None` (свой `QThread`); `submit(job_id: str, text: str, src: str, dst: str) -> None`; сигналы `done(str job_id, str result)`, `failed(str job_id, str error)`; `shutdown() -> None`. Задачи обрабатываются строго по одной (FIFO), независимо от того, из какого чата пришли.
 
-- [ ] **Step 1: Тесты (pytest-qt `qtbot.waitSignal`):** `test_done_signal`, `test_fifo_order` (3 задачи → `done` в порядке отправки), `test_placeholder_error_goes_to_failed` (переводчик-заглушка теряет метку → сигнал `failed`).
-- [ ] **Step 2: FAIL. Step 3: реализовать** (`queue.Queue` + цикл в `QThread`). **Step 4: PASS. Step 5: Commit** `feat: shared translation worker`.
+- [x] **Step 1: Тесты (pytest-qt `qtbot.waitSignal`):** `test_done_signal`, `test_fifo_order` (3 задачи → `done` в порядке отправки), `test_placeholder_error_goes_to_failed` (переводчик-заглушка теряет метку → сигнал `failed`).
+- [x] **Step 2: FAIL. Step 3: реализовать** (`queue.Queue` + цикл в `QThread`). **Step 4: PASS. Step 5: Commit** `feat: shared translation worker`.
 
 ### Task 1.4: События агентов и Claude Code
 

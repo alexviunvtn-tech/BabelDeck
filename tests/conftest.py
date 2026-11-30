@@ -1,3 +1,7 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # tests never open real windows
+
 from agent_panel.translate.engine import Translator
 
 
