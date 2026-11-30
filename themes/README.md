@@ -33,19 +33,22 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 
 ## Icons
 
-`send, stop, preview, claude, agy, channel, chat, add, settings, allow, deny, original, warning`
+`send, stop, preview, claude, agy, channel, chat, add, settings, allow, deny, original, warning, thread, task, activity, search, bookmark, brief, archive, delete, split, done, return, note`
 
 ## objectName list (for `#Name` selectors in style.qss)
 
 | objectName | Element |
 |---|---|
-| `ChannelList` | left panel with channels and chats |
+| `Sidebar` | left panel: search, Activity, channels |
+| `SearchBox` | search field at the top of the sidebar (Ctrl+K) |
+| `ActivityItem`, `ActivityCount` | Activity row and its counter |
 | `ChannelListTitle` | "CHANNELS" title |
-| `ChannelItem`, `ChatItem`, `NewChatItem` | rows in the channel list |
-| `ChannelName`, `ChatName`, `NewChatName` | text in those rows |
+| `ChannelItem` | channel row; property `archived` = `true` / `false` |
+| `ChannelName` | channel name in that row |
+| `ShowArchivedToggle` | "Show archived" switch |
 | `EmptyHint` | hint shown when no chat is open |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
-| `NewChannelDialog`, `SettingsDialog` | dialogs |
+| `NewChannelDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
 | `ChatView`, `ChatFeed` | message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |

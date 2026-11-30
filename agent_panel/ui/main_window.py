@@ -1,12 +1,12 @@
-"""Main window: channel list on the left, the open chat on the right."""
+"""Main window: sidebar on the left, the open thread on the right."""
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QSplitter, QStackedWidget, QWidget
 
 from agent_panel.paths import THEMES_DIR
 from agent_panel.store import Store
 
-from .channel_list import ChannelList
 from .dialogs import NewChannelDialog, SettingsDialog
+from .sidebar import Sidebar
 from .theme import Theme, apply_theme, load_theme
 
 
@@ -19,13 +19,13 @@ class MainWindow(QMainWindow):
         self._themes_dir = themes_dir
         self._chat_widgets: dict[int, QWidget] = {}
 
-        self.channel_list = ChannelList(theme)
+        self.sidebar = Sidebar(theme)
         self.stack = QStackedWidget()
         empty = QLabel("Select a chat or create a channel.")
         empty.setObjectName("EmptyHint")
         self.stack.addWidget(empty)
         splitter = QSplitter()
-        splitter.addWidget(self.channel_list)
+        splitter.addWidget(self.sidebar)
         splitter.addWidget(self.stack)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([260, 840])
@@ -41,9 +41,8 @@ class MainWindow(QMainWindow):
         file_menu.addAction(settings)
         QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.reload_theme)
 
-        self.channel_list.new_channel_requested.connect(self.new_channel)
-        self.channel_list.new_chat_requested.connect(self.new_chat)
-        self.channel_list.reload(store)
+        self.sidebar.new_channel_requested.connect(self.new_channel)
+        self.sidebar.reload(store)
         self.show_warnings(theme.warnings)
 
     # ------------------------------------------------------------ chats
@@ -56,18 +55,12 @@ class MainWindow(QMainWindow):
         if chat_id in self._chat_widgets:
             self.stack.setCurrentWidget(self._chat_widgets[chat_id])
 
-    def new_chat(self, channel_id: int) -> None:
-        chats = self.store.chats(channel_id)
-        self.store.add_chat(channel_id, f"chat {len(chats) + 1}", chats[-1].agent if chats else "claude")
-        self.channel_list.reload(self.store)
-
     def new_channel(self) -> None:
         dialog = NewChannelDialog(self.theme, self)
         if dialog.exec():
-            name, path, agent = dialog.values()
-            channel = self.store.add_channel(name, path)
-            self.store.add_chat(channel.id, "chat 1", agent)
-            self.channel_list.reload(self.store)
+            channel = self.store.add_channel(*dialog.values())
+            self.sidebar.reload(self.store)
+            self.sidebar.select_channel(channel.id)
 
     # ------------------------------------------------------------ settings and theme
 

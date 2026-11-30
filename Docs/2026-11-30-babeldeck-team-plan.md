@@ -303,8 +303,8 @@ class Workspace(QObject):
   - `confirm_delete(parent, what: str) -> bool` — `QMessageBox` с текстом `Delete {what}? Messages and tasks in BabelDeck are removed. Project files and agent sessions on disk are not touched.`
   - `SettingsDialog` + флажок `Show notifications` (ключ `notifications`, по умолчанию `"1"`).
 
-- [ ] **Step 1: Тесты:** `test_channels_render_without_agent`; `test_channel_badge_worst_status`; `test_archived_hidden_until_toggle`; `test_context_menu_emits_action` (вызывать обработчик меню напрямую, без exec); `test_new_channel_dialog_has_no_agent`; `test_activity_count_shown`; `test_ctrl_k_focuses_search`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): sidebar with archive, delete, activity, search box`.
+- [x] **Step 1: Тесты:** `test_channels_render_without_agent`; `test_channel_badge_worst_status`; `test_archived_hidden_until_toggle`; `test_context_menu_emits_action` (вызывать обработчик меню напрямую, без exec); `test_new_channel_dialog_has_no_agent`; `test_activity_count_shown`; `test_ctrl_k_focuses_search`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): sidebar with archive, delete, activity, search box`.
 
 ### Task C2: Канал — шапка, лента, composer с автодополнением
 

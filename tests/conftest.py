@@ -10,3 +10,17 @@ class FakeTranslator(Translator):
 
     def translate(self, text: str, src: str, dst: str) -> str:
         return f"[{dst}]{text}"
+
+
+import gc
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _collect_qt_garbage():
+    """Collect each test's Qt garbage right after it, while its threads are stopped.
+    shortcut: PySide 6.12 can abort when cyclic GC frees widgets of an earlier test while another test's
+    translator thread emits signals; root cause not found, revisit on a PySide upgrade."""
+    yield
+    gc.collect()

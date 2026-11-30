@@ -308,14 +308,13 @@ def main() -> int:
         if chat_id not in controllers:
             channel, chat = next((ch, c) for ch in store.channels() for c in store.chats(ch.id) if c.id == chat_id)
             ctrl = ChatController(chat, channel, store, worker, session_factory(chat, store), window.theme)
-            ctrl.status_changed.connect(window.channel_list.set_status)
+            ctrl.status_changed.connect(lambda cid, st, ch=channel.id: window.sidebar.set_thread_status(cid, ch, st))
             controllers[chat_id] = ctrl
             window.set_chat_widget(chat_id, ctrl.widget)
         for cid, ctrl in controllers.items():
             ctrl.set_active(cid == chat_id)
         window.show_chat(chat_id)
 
-    window.channel_list.chat_selected.connect(open_chat)
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):
         splash = BootSplash(theme)
         splash.finished.connect(lambda _ok: window.show())
