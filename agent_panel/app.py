@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from agent_panel.agents.base import AgentSession
@@ -186,11 +187,18 @@ def main() -> int:
     from agent_panel.ui.splash import BootSplash
     from agent_panel.ui.theme import apply_theme, load_theme
 
-    app = QApplication(sys.argv)
+    from agent_panel.console import attach_hidden_console, redirect_output
+
     ensure_dirs()
+    redirect_output(DATA_DIR / "panel.log")  # started by the shortcut (pythonw): keep errors
+    attach_hidden_console()
+    app = QApplication(sys.argv)
     store = Store(DATA_DIR / "panel.db")
     theme = load_theme(store.get_setting("theme", "default"))
     apply_theme(app, theme)
+    logo = theme.path(theme.value("splash.logo"))
+    if logo:
+        app.setWindowIcon(QIcon(str(logo)))
     warnings = list(theme.warnings)
     try:
         verify_models(MODELS_DIR)

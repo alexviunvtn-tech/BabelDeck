@@ -31,6 +31,8 @@ tools\.venv-convert\Scripts\python tools\convert_models.py
 .venv\Scripts\python -m agent_panel
 ```
 
+Ярлык на рабочий стол (запуск без окна консоли): `.venv\Scripts\python tools\make_shortcut.py` — появится **Agent Panel**. Без консоли ошибки пишутся в `%APPDATA%\AgentPanel\panel.log`.
+
 - **File > New channel** — папка проекта и агент (`Claude Code` или `Antigravity`).
 - **Preview** в строке ввода — показать английский перевод перед отправкой (второй **Send** отправляет).
 - **Send as is** — отправить без перевода.
