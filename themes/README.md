@@ -65,6 +65,9 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `FeedText` | text of a feed item |
 | `ThreadPreview` | thread button under an order; property `status` = `todo` / `working` / `needs_review` / `done` |
 | `OpenThreadButton` | "Open thread #N" under a result |
+| `BriefEditor` | Brief dialog |
+| `BriefText`, `BriefPreview` | brief text (Russian Markdown) and its preview |
+| `BriefStatus` | translation state; property `state` = `empty` / `translating` / `translated` / `failed` |
 | `ChatView`, `ChatFeed` | message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |

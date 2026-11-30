@@ -1,11 +1,13 @@
 """Main window in three columns: sidebar | channel (or Activity, Search) | up to two thread panes side by side."""
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QSplitter, QStackedWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QSplitter, QStackedWidget, QWidget
 
 from agent_panel.paths import THEMES_DIR
 from agent_panel.store import Store
 from agent_panel.workspace import Workspace
 
+from .brief_editor import BriefEditor
 from .channel_view import ChannelView
 from .dialogs import NewChannelDialog, SettingsDialog
 from .sidebar import Sidebar
@@ -26,6 +28,7 @@ class MainWindow(QMainWindow):
         self._channel_views: dict[int, ChannelView] = {}
         self._panes: list[ThreadPane] = []  # oldest first
         self._split_next = False
+        self._dialogs: dict[tuple[str, int], QWidget] = {}  # (kind, channel_id) -> open non-modal dialog
 
         self.sidebar = Sidebar(theme)
         self.center = QStackedWidget()
@@ -68,12 +71,27 @@ class MainWindow(QMainWindow):
         if channel_id not in self._channel_views:
             view = ChannelView(channel_id, self.store, self.workspace, self.theme)
             view.thread_requested.connect(self.open_thread)
+            view.brief_requested.connect(self.open_brief)
             self._channel_views[channel_id] = view
             self.center.addWidget(view)
         self.center.setCurrentWidget(self._channel_views[channel_id])
 
     def channel_view(self, channel_id: int) -> ChannelView | None:
         return self._channel_views.get(channel_id)
+
+    def open_brief(self, channel_id: int) -> None:
+        self._open_dialog(("brief", channel_id),
+                          lambda: BriefEditor(channel_id, self.store, self.workspace, self.theme, self))
+
+    def _open_dialog(self, key: tuple[str, int], make) -> None:
+        dialog = self._dialogs.get(key)
+        if dialog is None or not dialog.isVisible():
+            dialog = self._dialogs[key] = make()
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.finished.connect(lambda _result: self._dialogs.pop(key, None))  # deleted after closing
+            dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def new_channel(self) -> None:
         dialog = NewChannelDialog(self.theme, self)

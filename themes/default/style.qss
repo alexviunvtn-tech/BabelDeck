@@ -72,6 +72,12 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #DoneButton:enabled { border-color: {{colors.ok}}; }
 #ReturnButton:enabled { border-color: {{colors.warn}}; }
 
+/* ---- brief ---- */
+#BriefStatus { color: {{colors.text_dim}}; }
+#BriefStatus[state="translated"] { color: {{colors.ok}}; }
+#BriefStatus[state="translating"] { color: {{colors.accent}}; }
+#BriefStatus[state="failed"] { color: {{colors.warn}}; }
+
 /* ---- chat ---- */
 #ChatView { background: {{colors.bg}}; }
 #UserBubble { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 8px; }

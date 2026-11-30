@@ -106,3 +106,25 @@ def test_thread_status_reaches_sidebar(env, qtbot):
     w, store, ws, ch, _ = env
     ws.post(ch.id, "@agy go", "@agy иди")
     qtbot.waitUntil(lambda: w.sidebar.badge(ch.id).property("status") == "working", timeout=3000)
+
+
+def test_brief_button_opens_editor(env):
+    from agent_panel.ui.brief_editor import BriefEditor
+    w, store, ws, ch, _ = env
+    w.show_channel(ch.id)
+    w.channel_view(ch.id).header.brief_button.click()
+    [ed] = [d for d in w.findChildren(BriefEditor) if d.isVisible()]
+    assert ed.channel_id == ch.id
+    w.channel_view(ch.id).header.brief_button.click()  # a second click raises the same editor
+    assert len([d for d in w.findChildren(BriefEditor) if d.isVisible()]) == 1
+
+
+def test_brief_editor_reopens_after_close(env, qtbot):
+    from agent_panel.ui.brief_editor import BriefEditor
+    w, store, ws, ch, _ = env
+    w.open_brief(ch.id)
+    [ed] = [d for d in w.findChildren(BriefEditor) if d.isVisible()]
+    ed.reject()  # Close: deleted later
+    qtbot.wait(50)
+    w.open_brief(ch.id)
+    assert len([d for d in w.findChildren(BriefEditor) if d.isVisible()]) == 1

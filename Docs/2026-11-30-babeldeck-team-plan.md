@@ -357,8 +357,8 @@ class Workspace(QObject):
 **Interfaces:**
 - Produces: `BriefEditor(QDialog)` (objectName `BriefEditor`): слева `QPlainTextEdit` (`BriefText`, русский Markdown), справа превью `QLabel` Markdown (`BriefPreview`), строка состояния перевода (`BriefStatus`: `Translated` / `Translating…` / `Not translated: sent in Russian`), кнопки `Save` / `Cancel`. `Save` → `workspace.save_brief(channel_id, text)`. Подсказка-плейсхолдер: `Goals, rules, key paths… Every new thread starts with this brief.`
 
-- [ ] **Step 1: Тесты:** `test_save_calls_workspace`; `test_preview_follows_text`; `test_status_reflects_translation_state`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): brief editor`.
+- [x] **Step 1: Тесты:** `test_save_calls_workspace`; `test_preview_follows_text`; `test_status_reflects_translation_state`.
+- [x] **Step 2–4: FAIL → реализовать → PASS. Step 5: Commit** `feat(ui): brief editor`.
 
 ### Task C5: Панель задач
 
