@@ -1,7 +1,7 @@
 """Hide code and markup from the translator behind numbered placeholders."""
 import re
 
-PLACEHOLDER_FORMAT = "ZXQ{n}QXZ"  # final choice made after the Task 0.4 eval
+PLACEHOLDER_FORMAT = "ZXQ{n}QXZ"  # opus-mt kept it 16/16 in Docs/translation-eval.md; "[[{n}]]" only 4/16
 
 _CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 

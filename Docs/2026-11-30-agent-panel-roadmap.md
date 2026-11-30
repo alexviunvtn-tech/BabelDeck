@@ -190,8 +190,8 @@ def test_lost_placeholder_raises():
 - [x] **Step 1: Тест контракта** (`test_fake_translator_contract`: FakeTranslator оставляет метки нетронутыми и меняет текст) — PASS сразу после добавления Protocol и FakeTranslator.
 - [x] **Step 2: Реализовать `CT2Translator`** и `tools/eval_translation.py`: для каждой строки из `messages_ru.txt` (ru→en) и `replies_en.txt` (en→ru) печатает в `Docs/translation-eval.md` таблицу: оригинал | перевод | метки целы (да/нет) | время, мс. Скрипт прогоняет 2–3 кандидата `PLACEHOLDER_FORMAT` и отмечает, какой формат модель сохраняет лучше.
 - [x] **Step 3: [Windows] Master** кладёт в `messages_ru.txt` 20–30 своих реальных сообщений агентам (UE, AngelScript, Blender, dcc-mcp), в `replies_en.txt` — 20–30 абзацев реальных ответов Claude. Запускает `python tools/eval_translation.py`.
-- [ ] **Step 4: ВОРОТА — Master читает `Docs/translation-eval.md`** и решает: (а) opus-mt годится → фиксируем лучший `PLACEHOLDER_FORMAT` в `protect.py` и идём дальше; (б) не годится → отдельная задача: второй движок внутри процесса (NLLB в CTranslate2 или LLM через llama-cpp, спек 5.2), тот же контракт `Translator`, повтор Task 0.4.
-- [ ] **Step 5: Commit** `feat: CT2 translator and eval report`.
+- [x] **Step 4: ВОРОТА — Master читает `Docs/translation-eval.md`** (решение 2026-11-30: (а), opus-mt) и решает: (а) opus-mt годится → фиксируем лучший `PLACEHOLDER_FORMAT` в `protect.py` и идём дальше; (б) не годится → отдельная задача: второй движок внутри процесса (NLLB в CTranslate2 или LLM через llama-cpp, спек 5.2), тот же контракт `Translator`, повтор Task 0.4.
+- [x] **Step 5: Commit** `feat: CT2 translator and eval report`.
 
 ### Task 0.5: Пробы агентов — запись реальных событий
 
