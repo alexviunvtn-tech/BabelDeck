@@ -1,15 +1,18 @@
 """New channel, New thread, delete confirmation and Settings dialogs."""
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QWidget)
 
+from agent_panel.agents.models import AGY_CATALOG, AgyCatalog, AgyModel, Choice, default_choice
 from agent_panel.paths import APP_ROOT, MODELS_DIR, THEMES_DIR
 from agent_panel.store import Store
 from agent_panel.translate.engine import installed_engines
 from agent_panel.translate.engines import ENGINES, SETTING_KEYS, chosen_engine, direction, report_speeds
 
+from .choice_picker import ChoicePicker
 from .theme import Theme
 
 AGENTS = [("Claude Code", "claude"), ("Antigravity", "agy")]
@@ -58,9 +61,13 @@ class NewChannelDialog(QDialog):
 class NewThreadDialog(QDialog):
     """Another way to give an order besides '@agent' in the channel."""
 
-    def __init__(self, theme: Theme, parent: QWidget | None = None):
+    def __init__(self, theme: Theme, parent: QWidget | None = None,
+                 defaults: Callable[[str], Choice] = lambda agent: Choice(),
+                 agy_models: Callable[[], list[AgyModel]] = list):
         super().__init__(parent)
         self.setObjectName("NewThreadDialog")
+        self._defaults, self._agy_models = defaults, agy_models
+        self.picker = ChoicePicker()
         self.setWindowTitle("New thread")
         self.agent_combo = QComboBox()
         for label, agent in AGENTS:
@@ -73,13 +80,24 @@ class NewThreadDialog(QDialog):
         self.ok_button = buttons.button(QDialogButtonBox.Ok)
         form = QFormLayout(self)
         form.addRow("Agent", self.agent_combo)
+        form.addRow("Model", self.picker.model_combo)
+        form.addRow("Effort", self.picker.effort_combo)
         form.addRow("Order", self.text_edit)
+        self.agent_combo.currentIndexChanged.connect(self._fill_choice)
+        self._fill_choice()
         form.addRow(buttons)
         self.text_edit.textChanged.connect(lambda: self.ok_button.setEnabled(bool(self.text_edit.toPlainText().strip())))
         self.ok_button.setEnabled(False)
 
     def values(self) -> tuple[str, str]:
         return self.agent_combo.currentData(), self.text_edit.toPlainText().strip()
+
+    def choice(self) -> Choice:
+        return self.picker.choice()
+
+    def _fill_choice(self) -> None:
+        agent = self.agent_combo.currentData()
+        self.picker.fill(agent, self._defaults(agent), self._agy_models() if agent == "agy" else [])
 
 
 def confirm_delete(parent: QWidget | None, what: str) -> bool:
@@ -93,9 +111,10 @@ class SettingsDialog(QDialog):
     translation_engines_changed = Signal()
 
     def __init__(self, store: Store, themes_dir: Path = THEMES_DIR, parent: QWidget | None = None,
-                 installed: list[str] | None = None):
+                 installed: list[str] | None = None, agy_catalog: AgyCatalog | None = None):
         super().__init__(parent)
         self.setObjectName("SettingsDialog")
+        self._agy_catalog = agy_catalog or AGY_CATALOG
         self.setWindowTitle("Settings")
         self._store = store
         self.theme_combo = QComboBox()
@@ -134,6 +153,23 @@ class SettingsDialog(QDialog):
         translation_form = QFormLayout(translation)
         translation_form.addRow("Your messages (ru → en)", self.engine_ru_en)
         translation_form.addRow("Agent replies (en → ru)", self.engine_en_ru)
+        self.claude_picker = ChoicePicker("DefaultClaudeModel", "DefaultClaudeEffort")
+        self.claude_picker.fill("claude", default_choice(store, "claude"), [])
+        self.agy_picker = ChoicePicker("DefaultAgyModel", "DefaultAgyEffort")
+        self.agy_picker.fill("agy", default_choice(store, "agy"), self._agy_catalog.models())
+        refresh = QPushButton("Refresh Antigravity models")
+        refresh.setObjectName("RefreshAgyModels")
+        refresh.setToolTip("Asks `agy models` again")
+        refresh.clicked.connect(
+            lambda: self.agy_picker.fill("agy", self.agy_picker.choice(), self._agy_catalog.models(refresh=True)))
+        agents = QGroupBox("Agents")
+        agents.setToolTip("Model and effort for new threads. Old threads keep theirs; change them in the thread header.")
+        agents_form = QFormLayout(agents)
+        agents_form.addRow("Claude Code model", self.claude_picker.model_combo)
+        agents_form.addRow("Claude Code effort", self.claude_picker.effort_combo)
+        agents_form.addRow("Antigravity model", self.agy_picker.model_combo)
+        agents_form.addRow("Antigravity effort", self.agy_picker.effort_combo)
+        agents_form.addRow(refresh)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -143,6 +179,7 @@ class SettingsDialog(QDialog):
         form.addRow(self.preview_check)
         form.addRow(self.claude_settings_check)
         form.addRow(self.notifications_check)
+        form.addRow(agents)
         form.addRow(translation)
         form.addRow(buttons)
 
@@ -152,6 +189,10 @@ class SettingsDialog(QDialog):
         self._store.set_setting("preview", "1" if self.preview_check.isChecked() else "0")
         self._store.set_setting("claude_user_settings", "1" if self.claude_settings_check.isChecked() else "0")
         self._store.set_setting("notifications", "1" if self.notifications_check.isChecked() else "0")
+        for agent, picker in (("claude", self.claude_picker), ("agy", self.agy_picker)):
+            choice = picker.choice()
+            self._store.set_setting(f"{agent}_model", choice.model or "")
+            self._store.set_setting(f"{agent}_effort", choice.effort or "")
         changed = False
         for pair, combo in self._engine_combos.items():
             engine_id = combo.currentData()

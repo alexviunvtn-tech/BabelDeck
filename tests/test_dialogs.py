@@ -1,8 +1,9 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QComboBox, QMessageBox, QPushButton
 
+from agent_panel.agents.models import AgyModel, Choice
 from agent_panel.store import Store
 from agent_panel.ui import dialogs
 from agent_panel.ui.dialogs import NewChannelDialog, NewThreadDialog, SettingsDialog, confirm_delete
@@ -105,3 +106,64 @@ def test_settings_unchanged_engines_emit_nothing(qtbot, store):
     qtbot.addWidget(d)
     with qtbot.assertNotEmitted(d.translation_engines_changed):
         d.accept()
+
+
+# ---------------------------------------------------------------- model and effort
+
+class FakeCatalog:
+    def __init__(self, models):
+        self.list, self.refreshed = models, 0
+
+    def models(self, refresh=False):
+        self.refreshed += refresh
+        return self.list
+
+
+NEON = AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low", "high"))
+
+
+def texts(c):
+    return [c.itemText(i) for i in range(c.count())]
+
+
+def test_new_thread_dialog_rebuilds_on_agent_change(qtbot):
+    d = NewThreadDialog(load_theme("default"),
+                        defaults=lambda a: Choice("sonnet", "low") if a == "claude" else Choice("gemini-4-neon"),
+                        agy_models=lambda: [NEON])
+    qtbot.addWidget(d)
+    model, effort = d.findChild(QComboBox, "ModelCombo"), d.findChild(QComboBox, "EffortCombo")
+    assert (model.currentText(), effort.currentText()) == ("sonnet", "low")
+    assert d.choice() == Choice("sonnet", "low")
+    d.agent_combo.setCurrentIndex(1)
+    assert texts(model) == ["Default", "Gemini 4 Neon"]
+    assert d.choice() == Choice("gemini-4-neon", None)
+    effort.setCurrentText("high")
+    assert d.choice() == Choice("gemini-4-neon", "high")
+
+
+def test_settings_saves_agent_defaults(qtbot, store):
+    catalog = FakeCatalog([NEON])
+    d = SettingsDialog(store, installed=["opus"], agy_catalog=catalog)
+    qtbot.addWidget(d)
+    d.findChild(QComboBox, "DefaultClaudeModel").setCurrentText("opus")
+    d.findChild(QComboBox, "DefaultClaudeEffort").setCurrentText("xhigh")
+    d.findChild(QComboBox, "DefaultAgyModel").setCurrentText("Gemini 4 Neon")
+    d.findChild(QComboBox, "DefaultAgyEffort").setCurrentText("low")
+    d.accept()
+    assert [store.get_setting(k, "?") for k in ("claude_model", "claude_effort", "agy_model", "agy_effort")] == \
+        ["opus", "xhigh", "gemini-4-neon", "low"]
+    catalog.list = [NEON, AgyModel("gemini-4-carbon", "Gemini 4 Carbon", ("low",))]
+    d.findChild(QPushButton, "RefreshAgyModels").click()
+    assert catalog.refreshed == 1
+    assert texts(d.findChild(QComboBox, "DefaultAgyModel")) == ["Default", "Gemini 4 Neon", "Gemini 4 Carbon"]
+    assert d.findChild(QComboBox, "DefaultAgyModel").currentText() == "Gemini 4 Neon"  # the pick survives
+
+
+def test_settings_default_saves_empty(qtbot, store):
+    store.set_setting("claude_model", "opus")
+    d = SettingsDialog(store, installed=["opus"], agy_catalog=FakeCatalog([]))
+    qtbot.addWidget(d)
+    assert d.findChild(QComboBox, "DefaultClaudeModel").currentText() == "opus"
+    d.findChild(QComboBox, "DefaultClaudeModel").setCurrentText("Default")
+    d.accept()
+    assert store.get_setting("claude_model", "?") == ""

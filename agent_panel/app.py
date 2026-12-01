@@ -317,6 +317,7 @@ def connect_engine_switch(window, worker, store, models_dir: Path, make=None, bu
 
 
 def main() -> int:
+    from agent_panel.agents.models import AGY_CATALOG
     from agent_panel.checks import run_checks
     from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
     from agent_panel.translate.engines import RoutedTranslator, engine_translators, make_translator
@@ -360,7 +361,7 @@ def main() -> int:
         splash = BootSplash(theme)
         splash.finished.connect(lambda _ok: window.show())
         splash.show()
-        splash.start(run_checks(DATA_DIR / "panel.db", MODELS_DIR, theme))
+        splash.start(run_checks(DATA_DIR / "panel.db", MODELS_DIR, theme, agy_catalog=AGY_CATALOG))
     else:
         window.show()
     code = app.exec()

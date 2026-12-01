@@ -3,11 +3,13 @@ import json
 import sys
 from pathlib import Path
 
+from agent_panel.agents.models import AgyModel
 from agent_panel.checks import CheckResult, run_checks
 from agent_panel.store import Store
 from agent_panel.ui.theme import load_theme
 
-NAMES = ["DATABASE", "TRANSLATOR RU→EN", "TRANSLATOR EN→RU", "CLAUDE CODE", "ANTIGRAVITY CLI", "THEME"]
+NAMES = ["DATABASE", "TRANSLATOR RU→EN", "TRANSLATOR EN→RU", "CLAUDE CODE", "ANTIGRAVITY CLI", "ANTIGRAVITY MODELS",
+         "THEME"]
 
 
 def good_models(root: Path, files=("opus-mt-ru-en/model.bin", "opus-mt-en-ru/model.bin")) -> Path:
@@ -23,6 +25,17 @@ def good_models(root: Path, files=("opus-mt-ru-en/model.bin", "opus-mt-en-ru/mod
     return root / "m"
 
 
+class FakeCatalog:
+    def __init__(self, models):
+        self.list = models
+
+    def models(self, refresh=False):
+        return self.list
+
+
+NEON = AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low",))
+
+
 def by_name(results):
     return {r.name: r for r in results}
 
@@ -30,7 +43,7 @@ def by_name(results):
 def test_all_ok_with_fakes(tmp_path):
     Store(tmp_path / "p.db")
     results = list(run_checks(tmp_path / "p.db", good_models(tmp_path), load_theme("default"),
-                              which=lambda name: sys.executable, home=tmp_path))
+                              which=lambda name: sys.executable, home=tmp_path, agy_catalog=FakeCatalog([NEON])))
     assert [r.name for r in results] == NAMES
     assert all(isinstance(r, CheckResult) and r.ok for r in results), results
     assert "Python" in by_name(results)["CLAUDE CODE"].detail  # the fake binary's --version output
@@ -87,3 +100,16 @@ def test_checks_report_engine_per_direction(tmp_path):
     assert not r["TRANSLATOR RU→EN"].ok
     assert r["TRANSLATOR RU→EN"].detail.startswith("Hy-MT2 1.8B: ") and r["TRANSLATOR RU→EN"].detail.endswith(
         "using opus-mt")
+
+
+def test_check_reports_agy_models(tmp_path):
+    def check(catalog, which=lambda n: sys.executable):
+        return by_name(run_checks(tmp_path / "p.db", tmp_path, load_theme("default"), which=which, home=tmp_path,
+                                  agy_catalog=catalog))["ANTIGRAVITY MODELS"]
+
+    r = check(FakeCatalog([NEON, AgyModel("gemini-pro-orchestrator", "Orchestrator", ())]))
+    assert r.ok and r.detail == "2 found"
+    r = check(FakeCatalog([]))
+    assert not r.ok and "agy models returned nothing" in r.detail
+    r = check(FakeCatalog([NEON]), which=lambda n: None)
+    assert not r.ok and "not found" in r.detail

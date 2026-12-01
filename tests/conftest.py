@@ -24,3 +24,15 @@ def _collect_qt_garbage():
     translator thread emits signals; root cause not found, revisit on a PySide upgrade."""
     yield
     gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_agy_models(monkeypatch):
+    """The shared catalog must never start the real `agy models` in tests: it answers "nothing found"."""
+    from agent_panel.agents.models import AGY_CATALOG
+
+    def no_agy(*a, **kw):
+        raise FileNotFoundError("agy is not run in tests")
+
+    monkeypatch.setattr(AGY_CATALOG, "_run", no_agy)
+    monkeypatch.setattr(AGY_CATALOG, "_models", None)

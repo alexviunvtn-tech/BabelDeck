@@ -63,6 +63,8 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 
 /* ---- thread pane ---- */
 #ThreadHeader { background: {{colors.panel}}; border-bottom: 1px solid {{colors.border}}; }
+#ThreadHeader #ModelCombo { min-width: 90px; }
+#ThreadHeader #EffortCombo { min-width: 70px; }
 #ThreadPane { border-left: 1px solid {{colors.border}}; }
 #ThreadTitle { font-weight: bold; }
 #ThreadStatus { color: {{colors.text_dim}}; padding: 0 6px; }

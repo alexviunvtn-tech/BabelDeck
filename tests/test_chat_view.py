@@ -5,8 +5,8 @@ from agent_panel.ui.chat_view import ChatView
 from agent_panel.ui.theme import load_theme
 
 
-def msg(id, role, ru=None, en=None, tin=None, tout=None):
-    return Message(id, 1, role, ru, en, tin, tout, "2026-11-30 12:00:00")
+def msg(id, role, ru=None, en=None, tin=None, tout=None, model=None, effort=None):
+    return Message(id, 1, role, ru, en, tin, tout, "2026-11-30 12:00:00", model, effort)
 
 
 def view(qtbot):
@@ -92,3 +92,23 @@ def test_feed_stays_put_when_reading_history(qtbot):
     v.update_message(msg(3, "agent", ru="перевод\n" * 8, en="line"))
     qtbot.wait(50)
     assert bar.value() == 0
+
+
+def token_text(v, m):
+    v.append(m)
+    label = v.bubble(m.id).findChild(QLabel, "TokenLabel")
+    return label.text() if label.isVisibleTo(v.bubble(m.id)) else None
+
+
+def test_token_label_with_choice(qtbot):
+    v = view(qtbot)
+    assert token_text(v, msg(1, "agent", en="hi", tin=1000, tout=200, model="opus", effort="high")) == \
+        "1.2k tokens · opus · high"
+    assert token_text(v, msg(2, "agent", en="hi", model="opus", effort="high")) == "opus · high"
+
+
+def test_token_label_hides_default(qtbot):
+    v = view(qtbot)
+    assert token_text(v, msg(1, "agent", en="hi", tin=10, tout=5, effort="low")) == "15 tokens · low"
+    assert token_text(v, msg(2, "agent", en="hi", tin=10, tout=5)) == "15 tokens"
+    assert token_text(v, msg(3, "agent", en="hi")) is None

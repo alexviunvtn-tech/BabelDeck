@@ -1,13 +1,16 @@
-"""One open thread on the right: header (agent, #id title, task status, Done / Return / Split / Close) and the chat."""
+"""One open thread on the right: header (agent, #id title, task status, Model / Effort, Done / Return / Split /
+Close) and the chat."""
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
 
+from agent_panel.agents.models import Choice
 from agent_panel.app import ChatController
 from agent_panel.orders import OrderError
 from agent_panel.store import Store
 from agent_panel.workspace import Workspace
 
+from .choice_picker import ChoicePicker
 from .theme import Theme
 
 _STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs review", "done": "done"}
@@ -47,6 +50,12 @@ class ThreadPane(QWidget):
         row.addWidget(icon)
         row.addWidget(self.title, 1)
         row.addWidget(self.status)
+        chat = store.chat(self.chat_id)
+        self.picker = ChoicePicker(restart_hint=True)
+        self.picker.fill(chat.agent, Choice(chat.model, chat.effort), workspace.agy_models() if chat.agent == "agy" else [])
+        self.picker.changed.connect(controller.set_choice)
+        row.addWidget(self.picker.model_combo)
+        row.addWidget(self.picker.effort_combo)
         self._menu = QMenu(self)
         for text, action, icon in (("Rename…", "rename", "chat"), ("Archive", "archive", "archive"),
                                    ("Delete…", "delete", "delete")):

@@ -4,7 +4,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-from agent_panel.store import Agent
+from agent_panel.store import Agent, Store
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # aliases from code.claude.com/docs/en/model-config
@@ -65,6 +65,11 @@ class AgyCatalog:
                 return []
             self._models = models
         return self._models
+
+
+def default_choice(store: Store, agent: Agent) -> Choice:
+    """Settings → Agents; an empty value is Default."""
+    return Choice(store.get_setting(f"{agent}_model", "") or None, store.get_setting(f"{agent}_effort", "") or None)
 
 
 AGY_CATALOG = AgyCatalog()  # one per app: the startup check fills the cache the threads then use

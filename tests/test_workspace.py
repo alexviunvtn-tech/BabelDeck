@@ -432,7 +432,7 @@ def test_changing_defaults_keeps_old_threads(env):
 
 def test_stale_agy_model_fixed_on_open(env):
     ws, store, *_ = env
-    ws._agy_models = lambda: [AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low",))]
+    ws.agy_models = lambda: [AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low",))]
     ch = channel(store)
     chat = store.add_chat(ch.id, "t", "agy", model="gemini-3-old", effort="high")
     ws.controller(chat.id)

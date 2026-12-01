@@ -1,9 +1,10 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
 
 from agent_panel.agents.events import TurnDone
+from agent_panel.agents.models import AgyModel
 from agent_panel.store import Store
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.theme import load_theme
@@ -114,3 +115,65 @@ def test_return_with_missing_ref_shows_hint(env, qtbot):
     hint = ws.controller(chat.id).composer.hint_label
     assert hint.text() == "Thread #999 not found" and not hint.isHidden()
     assert store.task_for_chat(chat.id).status == "needs_review"
+
+
+# ---------------------------------------------------------------- model and effort
+
+def combo(pane, name):
+    return pane.findChild(QComboBox, name)
+
+
+def items(c):
+    return [c.itemText(i) for i in range(c.count())]
+
+
+def enabled(c):
+    return [c.itemText(i) for i in range(c.count()) if c.model().item(i).isEnabled()]
+
+
+def test_header_lists_claude_models_with_default(env):
+    store, ws, ch, pane, *_ = env
+    chat = store.add_chat(ch.id, "t", "claude", model="sonnet")
+    p = pane(chat.id)
+    assert items(combo(p, "ModelCombo")) == ["Default", "fable", "opus", "sonnet", "haiku"]
+    assert combo(p, "ModelCombo").currentText() == "sonnet"
+    assert items(combo(p, "EffortCombo")) == ["Default", "low", "medium", "high", "xhigh", "max"]
+    assert combo(p, "EffortCombo").currentText() == "Default"
+
+
+def test_header_keeps_unknown_claude_name(env):
+    store, ws, ch, pane, *_ = env
+    chat = store.add_chat(ch.id, "t", "claude", model="claude-opus-5-5")
+    assert combo(pane(chat.id), "ModelCombo").currentText() == "claude-opus-5-5"
+
+
+def test_header_agy_disables_unsupported_effort(env):
+    store, ws, ch, pane, *_ = env
+    ws.agy_models = lambda: [AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low", "high")),
+                             AgyModel("gemini-pro-orchestrator", "Orchestrator (Carbon)", ())]
+    chat = store.add_chat(ch.id, "t", "agy", model="gemini-4-neon", effort="high")
+    p = pane(chat.id)
+    model, effort = combo(p, "ModelCombo"), combo(p, "EffortCombo")
+    assert items(model) == ["Default", "Gemini 4 Neon", "Orchestrator (Carbon)"]
+    assert enabled(effort) == ["Default", "low", "high"] and effort.currentText() == "high"
+    assert "restarts Antigravity" in model.toolTip()
+    model.setCurrentIndex(2)
+    assert enabled(effort) == ["Default"] and effort.currentText() == "Default"
+    assert (store.chat(chat.id).model, store.chat(chat.id).effort) == ("gemini-pro-orchestrator", None)
+
+
+def test_header_agy_empty_catalog(env):
+    store, ws, ch, pane, *_ = env
+    chat = store.add_chat(ch.id, "t", "agy")
+    model = combo(pane(chat.id), "ModelCombo")
+    assert items(model) == ["Default"] and "agy models returned nothing" in model.toolTip()
+
+
+def test_header_change_calls_controller(env):
+    store, ws, ch, pane, *_ = env
+    chat = store.add_chat(ch.id, "t", "claude")
+    p = pane(chat.id)
+    combo(p, "ModelCombo").setCurrentText("opus")
+    combo(p, "EffortCombo").setCurrentText("high")
+    assert (store.chat(chat.id).model, store.chat(chat.id).effort) == ("opus", "high")
+    assert store.messages(chat.id)[-1].text_en == "Model: opus · Effort: high — from your next message."

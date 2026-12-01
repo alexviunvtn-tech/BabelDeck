@@ -10,8 +10,12 @@ _LINE_NAMES = {"tool": "ToolLine", "notice": "NoticeLine", "error": "ErrorLine"}
 
 
 def _tokens(m: Message) -> str:
-    total = (m.tokens_in or 0) + (m.tokens_out or 0)
-    return f"{total / 1000:.1f}k tokens" if total >= 1000 else f"{total} tokens"
+    """`1.2k tokens · opus · high`; Default parts are left out."""
+    parts = []
+    if m.tokens_in is not None or m.tokens_out is not None:
+        total = (m.tokens_in or 0) + (m.tokens_out or 0)
+        parts.append(f"{total / 1000:.1f}k tokens" if total >= 1000 else f"{total} tokens")
+    return " · ".join(parts + [p for p in (m.model, m.effort) if p])
 
 
 def _text_label(name: str, markdown: bool) -> QLabel:
@@ -50,7 +54,7 @@ class _Bubble(QFrame):
         self.original.setText(other or "")
         self.toggle.setVisible(bool(m.text_ru) and bool(other) and other != shown)
         self.tokens.setText(_tokens(m))
-        self.tokens.setVisible(m.tokens_in is not None or m.tokens_out is not None)
+        self.tokens.setVisible(bool(self.tokens.text()))
 
     def _toggle(self) -> None:
         self.original.setHidden(not self.original.isHidden())

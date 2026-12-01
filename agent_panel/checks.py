@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
 
+from agent_panel.agents.models import AgyCatalog
 from agent_panel.store import Store
 from agent_panel.translate.engine import engine_problem
 from agent_panel.translate.engines import ENGINES, chosen_engine
@@ -49,12 +50,23 @@ def _version(name: str, path: str | None) -> CheckResult:
     return CheckResult(name, out.returncode == 0, text[0] if text else f"exit code {out.returncode}")
 
 
+def _agy_models(path: str | None, catalog) -> CheckResult:
+    if not path:
+        return CheckResult("ANTIGRAVITY MODELS", False, "agy not found")
+    models = (catalog or AgyCatalog(agy_path=lambda: path)).models()
+    if not models:
+        return CheckResult("ANTIGRAVITY MODELS", False, "agy models returned nothing: Antigravity threads use Default")
+    return CheckResult("ANTIGRAVITY MODELS", True, f"{len(models)} found")
+
+
 def _theme(theme: Theme) -> CheckResult:
     return CheckResult("THEME", True, theme.name + (": " + "; ".join(theme.warnings) if theme.warnings else ""))
 
 
 def run_checks(store_path: Path, models_dir: Path, theme: Theme,
-               which: Callable[[str], str | None] = shutil.which, home: Path | None = None) -> Iterator[CheckResult]:
+               which: Callable[[str], str | None] = shutil.which, home: Path | None = None,
+               agy_catalog=None) -> Iterator[CheckResult]:
+    """agy_catalog: the app passes its shared one, so this check fills the cache the threads then use."""
     home = home or Path.home()
 
     def agy_path():
@@ -66,6 +78,7 @@ def run_checks(store_path: Path, models_dir: Path, theme: Theme,
              ("TRANSLATOR EN→RU", lambda: _translator("TRANSLATOR EN→RU", store_path, models_dir, ("en", "ru"))),
              ("CLAUDE CODE", lambda: _version("CLAUDE CODE", which("claude"))),
              ("ANTIGRAVITY CLI", lambda: _version("ANTIGRAVITY CLI", agy_path())),
+             ("ANTIGRAVITY MODELS", lambda: _agy_models(agy_path(), agy_catalog)),
              ("THEME", lambda: _theme(theme))]
     for name, step in steps:
         try:

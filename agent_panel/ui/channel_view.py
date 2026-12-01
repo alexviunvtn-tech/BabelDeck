@@ -60,6 +60,7 @@ class ChannelView(QWidget):
         self.setObjectName("ChannelView")
         self.channel_id = channel_id
         self._store, self._ws, self._theme = store, workspace, theme
+        self._next_choice = None  # model and effort picked in New thread, for the order it puts in the composer
 
         self.header = ChannelHeader(theme)
         self.header.brief_button.clicked.connect(lambda: self.brief_requested.emit(channel_id))
@@ -165,12 +166,14 @@ class ChannelView(QWidget):
             self.composer.set_translation(text_en)
 
     def _post(self, text_en: str, text_ru: str) -> None:
-        self._ws.post(self.channel_id, text_en, text_ru)
+        choice, self._next_choice = self._next_choice, None  # None: the thread takes the Settings defaults
+        self._ws.post(self.channel_id, text_en, text_ru, choice)
         self.refresh()
 
     def _new_thread(self) -> None:
-        dialog = NewThreadDialog(self._theme, self)
+        dialog = NewThreadDialog(self._theme, self, defaults=self._ws.default_choice, agy_models=self._ws.agy_models)
         if dialog.exec():
             agent, text = dialog.values()
+            self._next_choice = dialog.choice()
             self.composer.edit.setPlainText(f"@{agent} {text}")
             self.composer.send()  # the same path as typing it: validation, translation, preview

@@ -56,8 +56,11 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ThreadStatus` | task status in the thread header; property `status` like `ThreadPreview` |
 | `DoneButton`, `ReturnButton`, `SplitButton`, `ClosePaneButton` | thread header buttons |
 | `ThreadMenuButton` | `…` menu of a thread: Rename, Archive, Delete |
+| `ModelCombo`, `EffortCombo` | Model and Effort lists in the thread header and in New thread |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewChannelDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
+| `DefaultClaudeModel`, `DefaultClaudeEffort`, `DefaultAgyModel`, `DefaultAgyEffort` | Settings → Agents: model and effort for new threads |
+| `RefreshAgyModels` | Settings → Agents: "Refresh Antigravity models" |
 | `ChannelView` | the open channel: header, feed, composer |
 | `ChannelHeader`, `ChannelTitle` | channel header and its `# name` (tooltip: project folder) |
 | `BriefButton`, `TasksButton`, `NewThreadButton` | header buttons |
@@ -87,7 +90,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |
 | `ToolLine`, `NoticeLine`, `ErrorLine` | tool call line, notice, error |
-| `TokenLabel` | token count under a reply |
+| `TokenLabel` | under a reply: tokens, model, effort (`1.2k tokens · opus · high`) |
 | `ShowOriginalButton` | shows the English original |
 | `Composer`, `SendAsIsButton` | input area, send without translation |
 | `TranslationFailureBar` | "Translation lost protected text" bar in the composer |
