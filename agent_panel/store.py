@@ -17,11 +17,11 @@ CREATE TABLE IF NOT EXISTS channels (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                                      brief_en TEXT, brief_en_of TEXT);
 CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
                                   title TEXT NOT NULL, agent TEXT NOT NULL, agent_session_id TEXT,
-                                  archived INTEGER NOT NULL DEFAULT 0);
+                                  archived INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id),
                                      role TEXT NOT NULL, text_ru TEXT, text_en TEXT,
                                      tokens_in INTEGER, tokens_out INTEGER,
-                                     created_at TEXT NOT NULL DEFAULT (datetime('now')));
+                                     created_at TEXT NOT NULL DEFAULT (datetime('now')), model TEXT, effort TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
                                   chat_id INTEGER, title TEXT NOT NULL, agent TEXT, status TEXT NOT NULL,
@@ -32,13 +32,18 @@ CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, channel_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
                                       title TEXT NOT NULL, target TEXT NOT NULL);
 """
-_MESSAGE_FIELDS = {"role", "text_ru", "text_en", "tokens_in", "tokens_out"}
+_MESSAGE_FIELDS = {"role", "text_ru", "text_en", "tokens_in", "tokens_out", "model", "effort"}
 _TASK_FIELDS = {"title", "agent", "chat_id", "status", "note"}
 _FEED_FIELDS = {"text_ru", "text_en"}
 _TASK_COLS = "id, channel_id, chat_id, title, agent, status, note, updated_at"
 _FEED_COLS = "id, channel_id, kind, chat_id, text_ru, text_en, created_at"
 _CHANNEL_COLS = "id, name, path, archived, brief_ru, brief_en, brief_en_of"
-_CHAT_COLS = "id, channel_id, title, agent, agent_session_id, archived"
+_CHAT_COLS = "id, channel_id, title, agent, agent_session_id, archived, model, effort"
+_MESSAGE_COLS = "id, chat_id, role, text_ru, text_en, tokens_in, tokens_out, created_at, model, effort"
+# v2 -> v3: model and effort per thread and per reply. Columns are only added, nothing is dropped.
+_V3 = ("BEGIN; ALTER TABLE chats ADD COLUMN model TEXT; ALTER TABLE chats ADD COLUMN effort TEXT; "
+       "ALTER TABLE messages ADD COLUMN model TEXT; ALTER TABLE messages ADD COLUMN effort TEXT; "
+       "PRAGMA user_version = 3; COMMIT;")
 
 
 @dataclass
@@ -60,6 +65,8 @@ class Chat:
     agent: Agent
     agent_session_id: str | None = None
     archived: bool = False
+    model: str | None = None  # None = Default: the agent's own choice
+    effort: str | None = None
 
 
 @dataclass
@@ -72,6 +79,8 @@ class Message:
     tokens_in: int | None
     tokens_out: int | None
     created_at: str
+    model: str | None = None  # what the reply was made with
+    effort: str | None = None
 
 
 @dataclass
@@ -152,8 +161,8 @@ def _channel(row) -> Channel:
 
 
 def _chat(row) -> Chat:
-    i, c, t, a, sid, arch = row
-    return Chat(i, c, t, a, sid, bool(arch))
+    i, c, t, a, sid, arch, m, e = row
+    return Chat(i, c, t, a, sid, bool(arch), m, e)
 
 
 class Store:
@@ -166,10 +175,14 @@ class Store:
             shutil.copy2(db_path, Path(str(db_path) + ".v1.bak"))
             with self._db:
                 self._db.executescript("BEGIN; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS chats; "
-                                       "DROP TABLE IF EXISTS channels;" + _SCHEMA + "PRAGMA user_version = 2; COMMIT;")
+                                       "DROP TABLE IF EXISTS channels;" + _SCHEMA + "PRAGMA user_version = 3; COMMIT;")
+        elif version == 2:
+            shutil.copy2(db_path, Path(str(db_path) + ".v2.bak"))
+            with self._db:
+                self._db.executescript(_V3)
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
-            self._db.execute("PRAGMA user_version = 2")
+            self._db.execute("PRAGMA user_version = 3")
 
     def _q(self, sql: str, args=()) -> list[tuple]:
         with self._lock, self._db:
@@ -208,9 +221,13 @@ class Store:
 
     # ------------------------------------------------------------ chats (threads)
 
-    def add_chat(self, channel_id: int, title: str, agent: Agent) -> Chat:
-        return self.chat(self._insert("INSERT INTO chats (channel_id, title, agent) VALUES (?, ?, ?)",
-                                      (channel_id, title, agent)))
+    def add_chat(self, channel_id: int, title: str, agent: Agent, model: str | None = None,
+                 effort: str | None = None) -> Chat:
+        return self.chat(self._insert("INSERT INTO chats (channel_id, title, agent, model, effort) "
+                                      "VALUES (?, ?, ?, ?, ?)", (channel_id, title, agent, model, effort)))
+
+    def set_chat_choice(self, chat_id: int, model: str | None, effort: str | None) -> None:
+        self._q("UPDATE chats SET model = ?, effort = ? WHERE id = ?", (model, effort, chat_id))
 
     def chat(self, chat_id: int) -> Chat:
         [row] = self._q(f"SELECT {_CHAT_COLS} FROM chats WHERE id = ?", (chat_id,))
@@ -248,9 +265,11 @@ class Store:
     def set_session_id(self, chat_id: int, session_id: str) -> None:
         self._q("UPDATE chats SET agent_session_id = ? WHERE id = ?", (session_id, chat_id))
 
-    def add_message(self, chat_id: int, role: Role, text_ru=None, text_en=None, tokens_in=None, tokens_out=None) -> Message:
-        mid = self._insert("INSERT INTO messages (chat_id, role, text_ru, text_en, tokens_in, tokens_out) "
-                           "VALUES (?, ?, ?, ?, ?, ?)", (chat_id, role, text_ru, text_en, tokens_in, tokens_out))
+    def add_message(self, chat_id: int, role: Role, text_ru=None, text_en=None, tokens_in=None, tokens_out=None,
+                    model=None, effort=None) -> Message:
+        mid = self._insert("INSERT INTO messages (chat_id, role, text_ru, text_en, tokens_in, tokens_out, model, "
+                           "effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                           (chat_id, role, text_ru, text_en, tokens_in, tokens_out, model, effort))
         return self.message(mid)
 
     def update_message(self, message_id: int, **fields) -> None:
@@ -259,13 +278,11 @@ class Store:
             self._q(f"UPDATE messages SET {cols} WHERE id = ?", (*fields.values(), message_id))
 
     def message(self, message_id: int) -> Message:
-        [row] = self._q("SELECT id, chat_id, role, text_ru, text_en, tokens_in, tokens_out, created_at "
-                        "FROM messages WHERE id = ?", (message_id,))
+        [row] = self._q(f"SELECT {_MESSAGE_COLS} FROM messages WHERE id = ?", (message_id,))
         return Message(*row)
 
     def messages(self, chat_id: int) -> list[Message]:
-        rows = self._q("SELECT id, chat_id, role, text_ru, text_en, tokens_in, tokens_out, created_at "
-                       "FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))
+        rows = self._q(f"SELECT {_MESSAGE_COLS} FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))
         return [Message(*r) for r in rows]
 
     def get_setting(self, key: str, default: str) -> str:

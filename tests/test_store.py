@@ -85,7 +85,7 @@ def test_migration_from_v1_drops_channels_keeps_settings(tmp_path):
     assert s.channels() == []
     assert s.get_setting("theme", "default") == "neon"
     assert (tmp_path / "panel.db.v1.bak").exists()
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
     ch = s.add_channel("new", Path("E:/New"))  # v2 tables work after migration
     assert s.add_chat(ch.id, "t", "agy").agent == "agy"
     bak = sqlite3.connect(tmp_path / "panel.db.v1.bak")
@@ -93,9 +93,9 @@ def test_migration_from_v1_drops_channels_keeps_settings(tmp_path):
     bak.close()
 
 
-def test_fresh_db_is_v2(tmp_path):
+def test_fresh_db_is_v3(tmp_path):
     s = Store(tmp_path / "p.db")
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
     assert not (tmp_path / "p.db.v1.bak").exists()
 
 
@@ -338,3 +338,75 @@ def test_snippet_contains_match(tmp_path):
     s.add_message(t.id, "agent", text_en="a" * 500 + " NEEDLE " + "b" * 500)
     [hit] = s.search("needle")
     assert "NEEDLE" in hit.snippet and len(hit.snippet) <= 120
+
+
+def test_migration_v1_goes_to_v3(tmp_path):
+    db = tmp_path / "panel.db"
+    _make_v1(db)
+    s = Store(db)
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
+    chat = s.add_chat(s.add_channel("n", Path("E:/N")).id, "t", "claude", model="opus", effort="high")
+    assert (chat.model, chat.effort) == ("opus", "high")
+    assert not (tmp_path / "panel.db.v2.bak").exists()
+    assert Store(db).chat(chat.id).model == "opus"  # reopening a v3 base changes nothing
+
+
+def _make_v2(db: Path) -> None:
+    con = sqlite3.connect(db)
+    con.executescript("""
+        CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
+                               archived INTEGER NOT NULL DEFAULT 0, brief_ru TEXT NOT NULL DEFAULT '',
+                               brief_en TEXT, brief_en_of TEXT);
+        CREATE TABLE chats (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, title TEXT NOT NULL,
+                            agent TEXT NOT NULL, agent_session_id TEXT, archived INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, role TEXT NOT NULL, text_ru TEXT,
+                               text_en TEXT, tokens_in INTEGER, tokens_out INTEGER,
+                               created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO channels (id, name, path) VALUES (1, 'game', 'E:/Game');
+        INSERT INTO chats (id, channel_id, title, agent, agent_session_id) VALUES (1, 1, 'chat 1', 'agy', 'sid');
+        INSERT INTO messages (chat_id, role, text_ru, text_en, tokens_in) VALUES (1, 'agent', 'привет', 'hi', 5);
+        INSERT INTO settings VALUES ('theme', 'neon');
+        PRAGMA user_version = 2;
+    """)
+    con.commit()
+    con.close()
+
+
+def test_migration_v2_to_v3_keeps_data(tmp_path):
+    db = tmp_path / "panel.db"
+    _make_v2(db)
+    s = Store(db)
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert (tmp_path / "panel.db.v2.bak").exists()
+    [ch] = s.channels()
+    assert ch.name == "game"
+    [chat] = s.chats(ch.id)
+    assert (chat.title, chat.agent, chat.agent_session_id, chat.model, chat.effort) == ("chat 1", "agy", "sid",
+                                                                                        None, None)
+    [m] = s.messages(chat.id)
+    assert (m.text_ru, m.text_en, m.tokens_in, m.model, m.effort) == ("привет", "hi", 5, None, None)
+    assert s.get_setting("theme", "default") == "neon"
+    bak = sqlite3.connect(tmp_path / "panel.db.v2.bak")
+    assert bak.execute("PRAGMA user_version").fetchone()[0] == 2  # the copy is taken before the change
+    bak.close()
+
+
+def test_chat_choice_roundtrip(tmp_path):
+    s = Store(tmp_path / "p.db")
+    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "claude")
+    assert (chat.model, chat.effort) == (None, None)
+    s.set_chat_choice(chat.id, "sonnet", "low")
+    assert (Store(tmp_path / "p.db").chat(chat.id).model, s.chat(chat.id).effort) == ("sonnet", "low")
+    s.set_chat_choice(chat.id, None, None)
+    assert (s.chat(chat.id).model, s.chat(chat.id).effort) == (None, None)
+
+
+def test_message_remembers_choice(tmp_path):
+    s = Store(tmp_path / "p.db")
+    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "claude")
+    a = s.add_message(chat.id, "agent", text_en="hi", model="opus", effort="high")
+    b = s.add_message(chat.id, "agent", text_en="hey")
+    s.update_message(b.id, model="sonnet", effort=None)
+    got = {m.id: (m.model, m.effort) for m in s.messages(chat.id)}
+    assert got == {a.id: ("opus", "high"), b.id: ("sonnet", None)}
