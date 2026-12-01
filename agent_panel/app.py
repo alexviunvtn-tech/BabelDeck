@@ -281,6 +281,7 @@ def main() -> int:
     from agent_panel.checks import run_checks
     from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
     from agent_panel.translate.engine import CT2Translator, ModelIntegrityError, verify_models
+    from agent_panel.translate.engines import RoutedTranslator
     from agent_panel.ui.main_window import MainWindow
     from agent_panel.ui.notifier import Notifier
     from agent_panel.ui.splash import BootSplash
@@ -304,7 +305,8 @@ def main() -> int:
         verify_models(MODELS_DIR)
     except ModelIntegrityError as e:
         warnings.append(f"Translator models: {e}. Messages can only be sent as is.")
-    worker = TranslationWorker(CT2Translator(MODELS_DIR))
+    worker = TranslationWorker(RoutedTranslator({(s, d): CT2Translator(MODELS_DIR / f"opus-mt-{s}-{d}")
+                                                 for s, d in (("ru", "en"), ("en", "ru"))}))
     worker.start()
 
     workspace = Workspace(store, worker, theme)

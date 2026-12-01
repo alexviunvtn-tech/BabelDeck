@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from agent_panel.paths import MODELS_DIR  # noqa: E402
 from agent_panel.translate import protect  # noqa: E402
 from agent_panel.translate.engine import CT2Translator, verify_models  # noqa: E402
+from agent_panel.translate.engines import RoutedTranslator  # noqa: E402
 
 EVAL = ROOT / "tests" / "fixtures" / "eval"
 REPORT = ROOT / "Docs" / "translation-eval.md"
@@ -43,7 +44,8 @@ def cell(s: str) -> str:
 
 def main() -> int:
     verify_models(MODELS_DIR)
-    tr = CT2Translator(MODELS_DIR)
+    tr = RoutedTranslator({(s, d): CT2Translator(MODELS_DIR / f"opus-mt-{s}-{d}")
+                           for s, d in (("ru", "en"), ("en", "ru"))})
     sets = [("ru → en", items(EVAL / "messages_ru.txt"), "ru", "en"),
             ("en → ru", items(EVAL / "replies_en.txt"), "en", "ru")]
     results: dict[str, list] = {}

@@ -102,7 +102,7 @@ class RoutedTranslator:
   Папки: opus — `opus-mt-ru-en`, `opus-mt-en-ru` (без изменений); tcbig — `opus-mt-tc-big-zle-en`, `opus-mt-tc-big-en-zle`; tgemma4b — `translategemma-4b-it-Q4_K_M.gguf` (одна модель на обе пары); hymt2 — имя файла из Task 0.
 - `pipeline.py`: `translate_text(tr, text, src, dst)` берёт `getattr(tr, "granularity", None)`: функцию `(src, dst)` или атрибут; по умолчанию `"sentence"`. Для `"line"` строка не режется на предложения, только на куски ≤ `MAX_LINE_CHUNK = 1500` по границе предложения. Для `"sentence"` поведение прежнее.
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_ct2_tokens_with_target_token` — `ct2_tokens(["▁Hi"], ">>rus<<") == [">>rus<<", "▁Hi", "</s>"]`;
   - `test_ct2_tokens_without_token`;
   - `test_routed_uses_engine_per_direction` (два FakeTranslator с разными метками);
@@ -110,8 +110,8 @@ class RoutedTranslator:
   - `test_sentence_granularity_unchanged` — три вызова;
   - `test_line_granularity_splits_over_1500` (Review Focus 4: 4000 символов → ≥3 вызова, ничего не потеряно);
   - `test_code_only_line_skips_engine` (Review Focus 5).
-- [ ] **Step 2–4: FAIL → реализовать → PASS.** Существующие вызовы `CT2Translator(MODELS_DIR)` временно заменить на `RoutedTranslator` из двух opus `CT2Translator` (финальная сборка — в Task 5).
-- [ ] **Step 5: Commit** `refactor(translate): engine per direction, routing, granularity`.
+- [x] **Step 2–4: FAIL → реализовать → PASS.** Существующие вызовы `CT2Translator(MODELS_DIR)` временно заменить на `RoutedTranslator` из двух opus `CT2Translator` (финальная сборка — в Task 5).
+- [x] **Step 5: Commit** `refactor(translate): engine per direction, routing, granularity`.
 
 ### Task 2: Конвертация и проверка по движкам
 

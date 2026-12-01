@@ -75,3 +75,34 @@ def test_lost_placeholder_raises():
 
     with pytest.raises(PlaceholderError):
         translate_text(Lossy(), "открой `a.py`", "ru", "en")
+
+
+class LineTranslator(RecordingTranslator):
+    granularity = "line"
+
+
+def test_line_granularity_keeps_sentences_together():
+    tr = LineTranslator()
+    translate_text(tr, "Done. I renamed the file. Nothing was pushed.", "en", "ru")
+    assert tr.calls == ["Done. I renamed the file. Nothing was pushed."]
+
+
+def test_sentence_granularity_unchanged():
+    tr = RecordingTranslator()
+    tr.granularity = lambda src, dst: "sentence"
+    translate_text(tr, "Done. I renamed the file. Nothing was pushed.", "en", "ru")
+    assert len(tr.calls) == 3
+
+
+def test_line_granularity_splits_over_1500():
+    tr = LineTranslator()
+    text = " ".join(f"Sentence number {i} is here." for i in range(150))  # ~4000 chars, one line
+    out = translate_text(tr, text, "en", "ru")
+    assert len(tr.calls) >= 3 and all(len(c) <= 1500 for c in tr.calls)
+    assert all(f"Sentence number {i} is here." in out for i in range(150))
+
+
+def test_code_only_line_skips_engine():
+    tr = LineTranslator()
+    translate_text(tr, "Run this:\n`ls -la`\n" + r"E:\Work\b.py" + "\n\nDone.", "en", "ru")
+    assert tr.calls == ["Run this:", "Done."]

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 Lang = Literal["ru", "en"]
+Granularity = Literal["sentence", "line"]
 
 
 class Translator(Protocol):
@@ -12,30 +13,36 @@ class Translator(Protocol):
         ...
 
 
+def ct2_tokens(pieces: list[str], target_token: str | None) -> list[str]:
+    """Marian input: optional target-language token (tc-big en->zle needs ">>rus<<"), pieces, end token."""
+    return ([target_token] if target_token else []) + pieces + ["</s>"]
+
+
 class CT2Translator(Translator):
-    """opus-mt via CTranslate2 + sentencepiece, loaded lazily per direction."""
+    """One opus-mt direction via CTranslate2 + sentencepiece, loaded lazily on first use."""
 
-    def __init__(self, models_dir: Path, device: str = "cpu", threads: int = 4):
-        self._dir, self._device, self._threads = models_dir, device, threads
-        self._loaded: dict[tuple[str, str], tuple] = {}
+    granularity: Granularity = "sentence"  # opus-mt drops sentences when given several at once
 
-    def _load(self, src: str, dst: str):
-        if (src, dst) not in self._loaded:
+    def __init__(self, model_dir: Path, target_token: str | None = None, device: str = "cpu", threads: int = 4):
+        self._dir, self._token, self._device, self._threads = model_dir, target_token, device, threads
+        self._loaded = None
+
+    def _load(self):
+        if self._loaded is None:
             import ctranslate2
             import sentencepiece as spm
 
-            path = self._dir / f"opus-mt-{src}-{dst}"
-            model = ctranslate2.Translator(str(path), device=self._device, intra_threads=self._threads)
-            sp_src = spm.SentencePieceProcessor(model_file=str(path / "source.spm"))
-            sp_dst = spm.SentencePieceProcessor(model_file=str(path / "target.spm"))
-            self._loaded[(src, dst)] = (model, sp_src, sp_dst)
-        return self._loaded[(src, dst)]
+            model = ctranslate2.Translator(str(self._dir), device=self._device, intra_threads=self._threads)
+            sp_src = spm.SentencePieceProcessor(model_file=str(self._dir / "source.spm"))
+            sp_dst = spm.SentencePieceProcessor(model_file=str(self._dir / "target.spm"))
+            self._loaded = (model, sp_src, sp_dst)
+        return self._loaded
 
     def translate(self, text: str, src: Lang, dst: Lang) -> str:
         if not text.strip():
             return text
-        model, sp_src, sp_dst = self._load(src, dst)
-        tokens = sp_src.encode(text, out_type=str) + ["</s>"]  # Marian expects the end token, as HF's tokenizer adds it
+        model, sp_src, sp_dst = self._load()
+        tokens = ct2_tokens(sp_src.encode(text, out_type=str), self._token)
         result = model.translate_batch([tokens], beam_size=4, max_decoding_length=512)
         return sp_dst.decode(result[0].hypotheses[0])
 

@@ -1,0 +1,39 @@
+"""Translation engines: registry and per-direction routing."""
+from dataclasses import dataclass, field
+from typing import Literal
+
+from .engine import Granularity, Lang, Translator
+
+
+@dataclass(frozen=True)
+class EngineSpec:
+    id: str
+    label: str
+    kind: Literal["ct2", "llama"]
+    dirs: dict[tuple[Lang, Lang], str]  # direction -> folder or .gguf inside models/
+    target_token: dict[tuple[Lang, Lang], str] = field(default_factory=dict)
+
+
+_TGEMMA = "translategemma-4b-it-Q4_K_M.gguf"
+_HYMT2 = "Hy-MT2-1.8B-Q8_0.gguf"
+ENGINES: dict[str, EngineSpec] = {e.id: e for e in [
+    EngineSpec("opus", "opus-mt", "ct2", {("ru", "en"): "opus-mt-ru-en", ("en", "ru"): "opus-mt-en-ru"}),
+    EngineSpec("tcbig", "opus-mt tc-big", "ct2",
+               {("ru", "en"): "opus-mt-tc-big-zle-en", ("en", "ru"): "opus-mt-tc-big-en-zle"},
+               {("en", "ru"): ">>rus<<"}),
+    EngineSpec("tgemma4b", "TranslateGemma 4B", "llama", {("ru", "en"): _TGEMMA, ("en", "ru"): _TGEMMA}),
+    EngineSpec("hymt2", "Hy-MT2 1.8B", "llama", {("ru", "en"): _HYMT2, ("en", "ru"): _HYMT2}),
+]}
+
+
+class RoutedTranslator:
+    """Sends each direction to its own engine."""
+
+    def __init__(self, routes: dict[tuple[Lang, Lang], Translator]):
+        self.routes = routes
+
+    def translate(self, text: str, src: Lang, dst: Lang) -> str:
+        return self.routes[(src, dst)].translate(text, src, dst)
+
+    def granularity(self, src: Lang, dst: Lang) -> Granularity:
+        return getattr(self.routes[(src, dst)], "granularity", "sentence")
