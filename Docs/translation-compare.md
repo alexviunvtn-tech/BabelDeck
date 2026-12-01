@@ -47,3 +47,10 @@ Same phrases as `Docs/translation-eval.md`, real pipeline, placeholders `ZXQ{n}Q
 - opus-mt tc-big: load (first call) 1087 ms
 - TranslateGemma 4B: load (first call) 4894 ms
 - Hy-MT2 1.8B: load (first call) 3222 ms
+
+## Решение Master (2026-12-01)
+
+- Свои сообщения (ru → en): **TranslateGemma 4B**.
+- Ответы агентов (en → ru): **TranslateGemma 4B**.
+
+Это `DEFAULT_ROUTES` в `agent_panel/translate/engines.py`. В **Settings → Translation** движок можно сменить для каждого направления.

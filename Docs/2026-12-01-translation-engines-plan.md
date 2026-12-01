@@ -181,8 +181,8 @@ def clean_llm_output(raw: str, source: str) -> str
 - [x] **Step 1: Тест** `test_compare_report_shape` (с FakeTranslator вместо движков через внедрение зависимостей: таблица на каждое направление, столбец на движок, строки сводки).
 - [x] **Step 2–4: FAIL → реализовать → PASS.**
 - [x] **Step 5: [Windows]** Прогнать на всех установленных движках.
-- [ ] **Step 6: ВОРОТА — Master читает `Docs/translation-compare.md`** и называет движок по умолчанию для **ru → en** и для **en → ru**. Его выбор записывается в `Docs/translation-compare.md` (раздел «Решение Master») и используется в Task 5 как `DEFAULT_ROUTES`.
-- [ ] **Step 7: Commit** `docs: translation engines comparison`.
+- [x] **Step 6: ВОРОТА — Master читает `Docs/translation-compare.md`** и называет движок по умолчанию для **ru → en** и для **en → ru**. Его выбор записывается в `Docs/translation-compare.md` (раздел «Решение Master») и используется в Task 5 как `DEFAULT_ROUTES`.
+- [x] **Step 7: Commit** `docs: translation engines comparison`.
 
 ### Task 5: Выбор движка в Settings
 
