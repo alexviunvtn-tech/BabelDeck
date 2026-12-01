@@ -116,7 +116,7 @@ class ChannelView(QWidget):
 
     def validate(self, text_ru: str) -> str | None:
         try:
-            check_refs(parse_order(text_ru), self._store, self.chat_id)
+            check_refs(parse_order(text_ru), self._store, self.project_id)
         except OrderError as e:
             return str(e)
         return None

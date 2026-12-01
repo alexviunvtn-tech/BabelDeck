@@ -41,20 +41,32 @@ def store(tmp_path):
     return Store(tmp_path / "p.db")
 
 
-def test_check_refs_missing_and_foreign_chat(store):
+def test_check_refs_missing_and_deleted(store):
     a = store.add_chat(store.add_project("a", Path("E:/A")).id, "General")
-    b = store.add_chat(store.add_project("b", Path("E:/B")).id, "General")
     mine = store.add_thread(a.id, "t", "claude")
-    other = store.add_thread(b.id, "t", "claude")
-    check_refs(parse_order(f"#{mine.id}"), store, a.id)  # no error
+    check_refs(parse_order(f"#{mine.id}"), store, a.project_id)  # no error
     with pytest.raises(OrderError, match=r"^Thread #999 not found$"):
-        check_refs(parse_order("#999"), store, a.id)
-    with pytest.raises(OrderError, match=f"^Thread #{other.id} not found$"):
-        check_refs(parse_order(f"#{other.id}"), store, a.id)
+        check_refs(parse_order("#999"), store, a.project_id)
     gone = store.add_thread(a.id, "x", "agy")
     store.delete_thread(gone.id)
     with pytest.raises(OrderError, match=f"^Thread #{gone.id} not found$"):
-        check_refs(parse_order(f"#{gone.id}"), store, a.id)
+        check_refs(parse_order(f"#{gone.id}"), store, a.project_id)
+
+
+def test_ref_to_other_chat_same_project_ok(store):
+    p = store.add_project("p", Path("E:/P"))
+    phase, design = store.add_chat(p.id, "Phase 1"), store.add_chat(p.id, "Design doc")  # chat ids differ from p.id
+    doc = store.add_thread(design.id, "doc", "claude")
+    store.add_thread(phase.id, "impl", "claude")
+    check_refs(parse_order(f"@agy проверь #{doc.id}"), store, p.id)  # no error: same project, other chat
+
+
+def test_ref_to_other_project_rejected(store):
+    a, b = store.add_project("a", Path("E:/A")), store.add_project("b", Path("E:/B"))
+    store.add_thread(store.add_chat(a.id, "General").id, "t", "claude")
+    other = store.add_thread(store.add_chat(b.id, "General").id, "t", "claude")
+    with pytest.raises(OrderError, match=f"^Thread #{other.id} not found$"):
+        check_refs(parse_order(f"#{other.id}"), store, a.id)
 
 
 def test_thread_summary_is_last_agent_reply(store):
@@ -67,19 +79,31 @@ def test_thread_summary_is_last_agent_reply(store):
     assert thread_summary_en(store, t.id, limit=5) == "xxxxx"
 
 
-def test_build_prompt_sections():
-    got = build_prompt("Fix the wheel", "Goals: ship", [(12, "Claude Code", "Wheel is in Car.cpp"),
-                                                         (3, "Antigravity", "Done")])
+def test_prompt_all_sections_exact_text():
+    got = build_prompt("Fix the wheel", "Goals: ship", ("Phase 1", "Gearbox first"),
+                       [(12, "Claude Code", "Wheel is in Car.cpp"), (3, "Antigravity", "Done")],
+                       [".babeldeck/attachments/20261201-110512_wheel.png", "Source/Vehicle/WheelMesh.as"])
     assert got == ("Project brief:\nGoals: ship\n\n"
+                   "Chat brief (Phase 1):\nGearbox first\n\n"
                    "Context from thread #12 (Claude Code):\nWheel is in Car.cpp\n\n"
                    "Context from thread #3 (Antigravity):\nDone\n\n"
-                   "Task:\nFix the wheel")
-    assert build_prompt("Fix", None, [(4, "Antigravity", "ok")]) == "Context from thread #4 (Antigravity):\nok\n\nTask:\nFix"
+                   "Task:\nFix the wheel\n\n"
+                   "Attached files:\n"
+                   "- `.babeldeck/attachments/20261201-110512_wheel.png`\n"
+                   "- `Source/Vehicle/WheelMesh.as`")
+    assert build_prompt("Fix", None, None, [(4, "Antigravity", "ok")]) == ("Context from thread #4 (Antigravity):\nok"
+                                                                          "\n\nTask:\nFix")
+    assert build_prompt("Fix", None, ("Phase 1", "Do it"), []) == "Chat brief (Phase 1):\nDo it\n\nTask:\nFix"
 
 
-def test_build_prompt_plain_body():
-    assert build_prompt("Fix the wheel", None, []) == "Fix the wheel"
-    assert build_prompt("Fix the wheel", "", []) == "Fix the wheel"
+def test_prompt_only_files():
+    assert build_prompt("Look", None, None, [], ["a.png"]) == "Task:\nLook\n\nAttached files:\n- `a.png`"
+    assert build_prompt("Look", "", ("General", ""), [], ["a.png"]) == "Task:\nLook\n\nAttached files:\n- `a.png`"
+
+
+def test_prompt_plain_body_unchanged():
+    assert build_prompt("Fix the wheel", None, None, []) == "Fix the wheel"
+    assert build_prompt("Fix the wheel", "", ("General", "  "), [], ()) == "Fix the wheel"
 
 
 def test_order_without_text_raises():

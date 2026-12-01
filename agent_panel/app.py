@@ -118,7 +118,7 @@ class ThreadController(QObject):
             if order.agent is not None and order.agent != self.thread.agent:
                 return (f"This thread belongs to {AGENT_LABELS[self.thread.agent]}. "
                         f"Mention @{order.agent} in the channel to start a new thread.")
-            check_refs(order, self._store, self.thread.chat_id)
+            check_refs(order, self._store, self.project.id)
         except OrderError as e:
             return str(e)
         return None
@@ -133,7 +133,7 @@ class ThreadController(QObject):
             self._waiting_brief.append((body_en, context))
             return
         if not first:
-            self._dispatch(build_prompt(body_en, None, context))
+            self._dispatch(build_prompt(body_en, None, None, context))
             return
         brief, ready = self._brief()
         if ready:
@@ -161,13 +161,13 @@ class ThreadController(QObject):
         self._waiting_brief = []
         self._dispatch(self._with_brief(body_en, context, brief))
         for body, ctx in rest:
-            self._dispatch(build_prompt(body, None, ctx))
+            self._dispatch(build_prompt(body, None, None, ctx))
 
     def _with_brief(self, body_en: str, context: list, brief: str | None) -> str:
         ch = self._store.project(self.project.id)
         if brief and brief == ch.brief_ru and ch.brief_en_of != ch.brief_ru:
             self._add("notice", "Brief sent in Russian: translation unavailable.")
-        return build_prompt(body_en, brief, context)
+        return build_prompt(body_en, brief, None, context)
 
     # ------------------------------------------------------------ composer side
 

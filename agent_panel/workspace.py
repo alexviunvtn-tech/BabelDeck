@@ -78,7 +78,7 @@ class Workspace(QObject):
         if order.agent is None:
             self._store.add_feed(chat_id, "note", text_ru=text_ru, text_en=text_en)
             return
-        check_refs(order, self._store, chat_id)
+        check_refs(order, self._store, self._store.chat(chat_id).project_id)
         thread = self._open(chat_id, order.agent, order.body, text_ru, text_en, choice=choice)
         self.controller(thread.id).send_order(strip_mention(text_en), order.body, order.refs)
 
