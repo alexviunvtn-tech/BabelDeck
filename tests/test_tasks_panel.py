@@ -154,3 +154,48 @@ def test_filter_by_status(env):
     assert column(p, 1) == ["b"]
     f.setCurrentIndex(f.findData(None))
     assert column(p, 1) == ["a", "b"]
+
+
+# ---------------------------------------------------------------- chat and project scope
+
+
+def test_scope_this_chat(env):
+    store, ws, ch, panel, _ = env
+    phase = store.add_chat(ch.project_id, "Phase 1")
+    store.add_task(ch.id, "моя")
+    store.add_task(phase.id, "соседняя")
+    p = panel()
+    assert p.windowTitle() == "Tasks — game / # General"
+    scope = p.findChild(QComboBox, "TaskScope")
+    assert [scope.itemText(i) for i in range(scope.count())] == ["This chat", "Whole project"]
+    assert scope.currentText() == "This chat"
+    assert column(p, 1) == ["моя"] and table(p).columnCount() == 4
+
+
+def test_scope_whole_project_has_chat_column(env):
+    store, ws, ch, panel, _ = env
+    phase = store.add_chat(ch.project_id, "Phase 1")
+    store.add_task(ch.id, "моя")
+    store.add_task(phase.id, "соседняя", status="done")
+    p = panel()
+    p.findChild(QComboBox, "TaskScope").setCurrentIndex(1)
+    assert column(p, 1) == ["моя", "соседняя"]  # the other project's task stays out
+    assert table(p).columnCount() == 5 and table(p).horizontalHeaderItem(2).text() == "Chat"
+    assert column(p, 2) == ["General", "Phase 1"]
+    p.filter.setCurrentIndex(p.filter.findData("done"))
+    assert column(p, 1) == ["соседняя"]
+    p.findChild(QComboBox, "TaskScope").setCurrentIndex(0)
+    assert column(p, 1) == [] and table(p).columnCount() == 4
+
+
+def test_add_goes_to_current_chat(env):
+    store, ws, ch, panel, _ = env
+    phase = store.add_chat(ch.project_id, "Phase 1")
+    store.add_task(phase.id, "соседняя")
+    p = panel()
+    p.findChild(QComboBox, "TaskScope").setCurrentIndex(1)
+    p.ask_title = lambda: "новая"
+    p.add_button.click()
+    assert [t.title for t in store.tasks(chat_id=ch.id)] == ["новая"]
+    assert [t.title for t in store.tasks(chat_id=phase.id)] == ["соседняя"]
+    assert column(p, 1) == ["соседняя", "новая"]

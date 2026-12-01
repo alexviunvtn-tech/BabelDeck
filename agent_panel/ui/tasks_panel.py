@@ -1,4 +1,5 @@
-"""Tasks of a chat: todo → working → needs_review → done. Done and Return are Master's only."""
+"""Tasks of a chat, or of its whole project: todo → working → needs_review → done. Done and Return are
+Master's only. New tasks always go to the chat the panel was opened from."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -21,9 +22,10 @@ class TasksPanel(QDialog):
                  parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("TasksPanel")
-        self.setWindowTitle(f"Tasks — # {store.project_of_chat(chat_id).name}")
+        chat = store.chat(chat_id)
+        self.setWindowTitle(f"Tasks — {store.project(chat.project_id).name} / # {chat.title}")
         self.setModal(False)
-        self.chat_id = chat_id
+        self.chat_id, self.project_id = chat_id, chat.project_id
         self._store, self._ws, self._theme = store, workspace, theme
         self._tasks: list[Task] = []
 
@@ -33,9 +35,13 @@ class TasksPanel(QDialog):
         for status, text in STATUS_TEXT.items():
             self.filter.addItem(theme.icon(_STATUS_ICON[status]), text, status)
         self.filter.currentIndexChanged.connect(self.refresh)
+        self.scope = QComboBox()
+        self.scope.setObjectName("TaskScope")
+        self.scope.addItem("This chat", "chat")
+        self.scope.addItem("Whole project", "project")
+        self.scope.currentIndexChanged.connect(self.refresh)
         self.table = QTableWidget(0, 4)
         self.table.setObjectName("TasksTable")
-        self.table.setHorizontalHeaderLabels(["Status", "Task", "Agent", "Updated"])
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -55,6 +61,7 @@ class TasksPanel(QDialog):
         self.hint.hide()
 
         top = QHBoxLayout()
+        top.addWidget(self.scope)
         top.addWidget(self.filter)
         top.addStretch(1)
         top.addWidget(self.add_button)
@@ -85,11 +92,18 @@ class TasksPanel(QDialog):
         if not self._store.chat_exists(self.chat_id):
             return
         keep = self._selected()
-        self._tasks = self._store.tasks(chat_id=self.chat_id, status=self.filter.currentData())
+        whole = self.scope.currentData() == "project"
+        where = {"project_id": self.project_id} if whole else {"chat_id": self.chat_id}
+        self._tasks = self._store.tasks(**where, status=self.filter.currentData())
+        titles = {c.id: c.title for c in self._store.chats(self.project_id, include_archived=True)}
+        headers = ["Status", "Task"] + (["Chat"] if whole else []) + ["Agent", "Updated"]
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
         self.table.setRowCount(len(self._tasks))
         for row, t in enumerate(self._tasks):
             status = QTableWidgetItem(self._theme.icon(_STATUS_ICON[t.status]), STATUS_TEXT[t.status])
-            cells = (status, QTableWidgetItem(t.title), QTableWidgetItem(AGENT_LABELS.get(t.agent, "")),
+            chat = [QTableWidgetItem(titles.get(t.chat_id, ""))] if whole else []
+            cells = (status, QTableWidgetItem(t.title), *chat, QTableWidgetItem(AGENT_LABELS.get(t.agent, "")),
                      QTableWidgetItem(local_time(t.updated_at)))
             for col, cell in enumerate(cells):
                 cell.setData(Qt.UserRole, t.id)
