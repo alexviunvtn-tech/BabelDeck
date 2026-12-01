@@ -153,16 +153,16 @@ def clean_llm_output(raw: str, source: str) -> str
   Если формат модели не принимает отдельную инструкцию (например, только поля языков и текст), инструкция не добавляется, и в `llm-probe-notes.md` это отмечено.
 - `clean_llm_output`: убрать обрамляющие кавычки, если в исходнике их не было; убрать ведущие `Translation:` / `Перевод:` / `Here is the translation:` (без учёта регистра); отрезать всё после первой пустой строки, если в исходнике пустых строк не было; обрезать пробелы по краям.
 
-- [ ] **Step 1: Тесты** (без настоящей модели, `Llama` подменяется заглушкой с заданным ответом):
+- [x] **Step 1: Тесты** (без настоящей модели, `Llama` подменяется заглушкой с заданным ответом):
   - `test_messages_contain_text_and_languages` (для обоих стилей);
   - `test_clean_strips_preamble_and_quotes` (Review Focus 1);
   - `test_clean_drops_trailing_explanation`;
   - `test_clean_keeps_legit_quotes`;
   - `test_lost_placeholder_raises_in_pipeline` (заглушка «съедает» `ZXQ0QXZ` → `translate_text` бросает `PlaceholderError`);
   - `test_gpu_layers_zero` (заглушка запоминает аргументы `Llama`).
-- [ ] **Step 2–4: FAIL → реализовать → PASS.**
-- [ ] **Step 5: [Windows]** Однострочник: `LlamaTranslator` на каждом установленном LLM-движке переводит одну фразу ru→en и одну en→ru, без болтовни в результате.
-- [ ] **Step 6: Commit** `feat(translate): in-process LLM translator`.
+- [x] **Step 2–4: FAIL → реализовать → PASS.**
+- [x] **Step 5: [Windows]** Однострочник: `LlamaTranslator` на каждом установленном LLM-движке переводит одну фразу ru→en и одну en→ru, без болтовни в результате.
+- [x] **Step 6: Commit** `feat(translate): in-process LLM translator`.
 
 ### Task 4: Сравнение — ВОРОТА [Windows]
 

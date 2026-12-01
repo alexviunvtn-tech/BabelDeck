@@ -11,6 +11,7 @@ BANNED = {
     "skip permissions flag": r"dangerously-skip-permissions",
     "bypass permissions mode": r"bypassPermissions",
     "agent settings file": r"settings\.json",
+    "llama.cpp server": r"llama_cpp\.server",
 }
 
 
@@ -30,3 +31,8 @@ def test_scanner_catches_violations(tmp_path):
     (tmp_path / "bad.py").write_text("import socket\nsubprocess.run(cmd, shell=True)\nopen('settings.json')\n",
                                      encoding="utf-8")
     assert len(violations(tmp_path)) == 3
+
+
+def test_scanner_catches_llama_server(tmp_path):
+    (tmp_path / "bad.py").write_text("from llama_cpp.server.app import create_app\n", encoding="utf-8")
+    assert violations(tmp_path) == ["bad.py:1: llama.cpp server"]
