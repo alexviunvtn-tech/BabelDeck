@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QComboBox, QMessageBox, QPushButton
 from agent_panel.agents.models import AgyModel, Choice
 from agent_panel.store import Store
 from agent_panel.ui import dialogs
-from agent_panel.ui.dialogs import NewChannelDialog, NewThreadDialog, SettingsDialog, confirm_delete
+from agent_panel.ui.dialogs import NewChatDialog, NewProjectDialog, NewThreadDialog, SettingsDialog, confirm_delete
 from agent_panel.ui.theme import load_theme
 
 
@@ -15,15 +15,29 @@ def store(tmp_path):
     return Store(tmp_path / "p.db")
 
 
-def test_new_channel_dialog_has_no_agent(qtbot, tmp_path):
-    d = NewChannelDialog(load_theme("default"))
+def test_new_project_dialog_default_first_chat(qtbot, tmp_path):
+    d = NewProjectDialog(load_theme("default"))
     qtbot.addWidget(d)
-    assert not hasattr(d, "agent_combo")
+    assert (d.objectName(), d.windowTitle()) == ("NewProjectDialog", "New project")
+    assert not hasattr(d, "agent_combo") and d.first_chat_edit.text() == "General"
     assert not d.ok_button.isEnabled()
     d.name_edit.setText("my game")
     d.path_edit.setText(str(tmp_path))
     assert d.ok_button.isEnabled()
-    assert d.values() == ("my game", tmp_path)
+    assert d.values() == ("my game", tmp_path, "General")
+    d.first_chat_edit.setText("  ")
+    assert not d.ok_button.isEnabled()
+    d.first_chat_edit.setText(" Design doc ")
+    assert d.values() == ("my game", tmp_path, "Design doc")
+
+
+def test_new_chat_dialog(qtbot):
+    d = NewChatDialog(load_theme("default"))
+    qtbot.addWidget(d)
+    assert (d.objectName(), d.windowTitle()) == ("NewChatDialog", "New chat")
+    assert not d.ok_button.isEnabled()
+    d.title_edit.setText(" Phase 1 ")
+    assert d.ok_button.isEnabled() and d.value() == "Phase 1"
 
 
 def test_new_thread_dialog(qtbot):
@@ -44,9 +58,10 @@ def test_confirm_delete_text(monkeypatch):
         return QMessageBox.Yes
 
     monkeypatch.setattr(dialogs.QMessageBox, "question", fake_question)
-    assert confirm_delete(None, "channel # game") is True
-    assert asked == ["Delete channel # game? Messages and tasks in BabelDeck are removed. "
-                     "Project files and agent sessions on disk are not touched."]
+    assert confirm_delete(None, "chat # Phase 1") is True
+    assert asked == ["Delete chat # Phase 1? Messages and tasks in BabelDeck are removed. "
+                     "Project files and agent sessions on disk are not touched. "
+                     "Files in .babeldeck\\attachments are kept."]
     monkeypatch.setattr(dialogs.QMessageBox, "question", lambda *a: QMessageBox.No)
     assert confirm_delete(None, "x") is False
 

@@ -105,7 +105,7 @@ def test_posting_opens_the_new_thread(env):
 def test_thread_status_reaches_sidebar(env, qtbot):
     w, store, ws, ch, _ = env
     ws.post(ch.id, "@agy go", "@agy иди")
-    qtbot.waitUntil(lambda: w.sidebar.badge(ch.id).property("status") == "working", timeout=3000)
+    qtbot.waitUntil(lambda: w.sidebar.chat_badge(ch.id).property("status") == "working", timeout=3000)
 
 
 def test_brief_button_opens_editor(env):
@@ -170,3 +170,59 @@ def test_search_from_sidebar(env, qtbot):
     view.project_requested.emit(ch.project_id)
     assert isinstance(w.center.currentWidget(), ChannelView)
     assert w.sidebar.current_project() == ch.project_id
+
+
+class _Accept:
+    """Stands in for a dialog that Master fills and accepts."""
+    answer = None
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def exec(self):
+        return True
+
+    def values(self):
+        return self.answer
+
+    def value(self):
+        return self.answer
+
+
+def test_add_project_and_chat_from_sidebar(env, monkeypatch, tmp_path):
+    from agent_panel.ui import main_window as mw
+    w, store, ws, ch, _ = env
+    monkeypatch.setattr(mw, "NewProjectDialog", type("P", (_Accept,), {"answer": ("DieselDrive", tmp_path, "Design doc")}))
+    monkeypatch.setattr(mw, "NewChatDialog", type("C", (_Accept,), {"answer": "Phase 1"}))
+    w.sidebar.add_project_requested.emit()
+    p = store.projects()[-1]
+    [design] = store.chats(p.id)
+    assert (p.name, p.path, design.title) == ("DieselDrive", tmp_path, "Design doc")
+    assert w.sidebar.current_chat() == design.id and w.center.currentWidget() is w.feed_view(design.id)
+    w.sidebar.add_chat_requested.emit(p.id)
+    phase = store.chats(p.id)[-1]
+    assert phase.title == "Phase 1" and w.sidebar.current_chat() == phase.id
+    assert w.sidebar.chat_ids(p.id) == [design.id, phase.id]
+
+
+def test_chat_actions_from_sidebar(env, monkeypatch):
+    from agent_panel.ui import dialogs
+    w, store, ws, ch, (a, b, c) = env
+    phase = ws.add_chat(ch.project_id, "Phase 1")
+    w.sidebar.reload(store)
+    monkeypatch.setattr(w, "ask_text", lambda *args: "Phase 2")
+    w.sidebar.chat_action.emit(phase.id, "rename")
+    assert store.chat(phase.id).title == "Phase 2"
+    w.open_thread(a.id)
+    w.show_chat(ch.id)
+    w.sidebar.chat_action.emit(ch.id, "archive")
+    assert store.chat(ch.id).archived and w.pane_ids() == [] and w.feed_view(ch.id) is None
+    assert w.sidebar.chat_ids(ch.project_id) == [phase.id]
+    w.sidebar.chat_action.emit(ch.id, "unarchive")
+    assert not store.chat(ch.id).archived
+    asked = []
+    monkeypatch.setattr(dialogs.QMessageBox, "question",
+                        lambda parent, title, text, *rest: asked.append(text) or dialogs.QMessageBox.Yes)
+    w.sidebar.chat_action.emit(phase.id, "delete")
+    assert not store.chat_exists(phase.id) and asked[0].startswith("Delete chat # Phase 2?")
+    assert asked[0].endswith("Files in .babeldeck\\attachments are kept.")

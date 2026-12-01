@@ -11,7 +11,7 @@ from agent_panel.workspace import Workspace
 from .activity_view import ActivityView
 from .brief_editor import BriefEditor
 from .channel_view import ChannelView
-from .dialogs import NewChannelDialog, SettingsDialog, confirm_delete
+from .dialogs import NewChatDialog, NewProjectDialog, SettingsDialog, confirm_delete
 from .search_view import SearchView
 from .sidebar import Sidebar
 from .tasks_panel import TasksPanel
@@ -39,7 +39,7 @@ class MainWindow(QMainWindow):
         self.sidebar = Sidebar(theme)
         self.center = QStackedWidget()
         self.center.setObjectName("CenterStack")
-        self.empty_hint = QLabel("Select a channel or create one.")
+        self.empty_hint = QLabel("Select a chat or add a project.")
         self.empty_hint.setObjectName("EmptyHint")
         self.center.addWidget(self.empty_hint)
         self.activity_view = ActivityView(store, workspace, theme)
@@ -63,7 +63,7 @@ class MainWindow(QMainWindow):
         self.resize(1400, 820)
 
         file_menu = self.menuBar().addMenu("File")
-        new_project = QAction("New channel", self)
+        new_project = QAction("New project", self)
         new_project.triggered.connect(self.new_project)
         settings = QAction("Settings", self)
         settings.triggered.connect(self.open_settings)
@@ -71,15 +71,19 @@ class MainWindow(QMainWindow):
         file_menu.addAction(settings)
         QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.reload_theme)
 
-        self.sidebar.new_project_requested.connect(self.new_project)
-        self.sidebar.project_selected.connect(self.show_project)
+        self.sidebar.add_project_requested.connect(self.new_project)
+        self.sidebar.add_chat_requested.connect(self.new_chat)
+        self.sidebar.chat_selected.connect(self.show_chat)
         self.sidebar.activity_selected.connect(lambda: self.center.setCurrentWidget(self.activity_view))
         workspace.activity_changed.connect(self._update_activity_count)
         self.sidebar.search_submitted.connect(self.search)
         self.sidebar.project_action.connect(self.project_action)
+        self.sidebar.chat_action.connect(self.chat_action)
         workspace.thread_opened.connect(self.open_thread)
         workspace.thread_status.connect(self.sidebar.set_thread_status)
         self.sidebar.reload(store)
+        if self.sidebar.current_chat() is not None:  # the last chat of the previous session
+            self.show_chat(self.sidebar.current_chat())
         self.show_warnings(theme.warnings)
 
     # ------------------------------------------------------------ projects and chats
@@ -90,14 +94,6 @@ class MainWindow(QMainWindow):
 
     def _update_activity_count(self) -> None:
         self.sidebar.set_activity_count(self.activity_view.count())
-
-    def show_project(self, project_id: int) -> None:
-        """Opens the project's first chat."""
-        chats = self.store.chats(project_id)
-        if chats:
-            self.show_chat(chats[0].id)
-        else:
-            self.center.setCurrentWidget(self.empty_hint)
 
     def show_chat(self, chat_id: int) -> None:
         if chat_id not in self._feed_views:
@@ -135,11 +131,18 @@ class MainWindow(QMainWindow):
         dialog.activateWindow()
 
     def new_project(self) -> None:
-        dialog = NewChannelDialog(self.theme, self)
+        dialog = NewProjectDialog(self.theme, self)
         if dialog.exec():
-            project, _chat = self.workspace.add_project(*dialog.values())
+            _project, chat = self.workspace.add_project(*dialog.values())
             self.sidebar.reload(self.store)
-            self.sidebar.select_project(project.id)
+            self.sidebar.select_chat(chat.id)
+
+    def new_chat(self, project_id: int) -> None:
+        dialog = NewChatDialog(self.theme, self)
+        if dialog.exec():
+            chat = self.workspace.add_chat(project_id, dialog.value())
+            self.sidebar.reload(self.store)
+            self.sidebar.select_chat(chat.id)
 
     # ------------------------------------------------------------ thread panes
 
@@ -194,17 +197,21 @@ class MainWindow(QMainWindow):
 
     def project_action(self, project_id: int, action: str) -> None:
         project = self.store.project(project_id)
+        if action == "brief":
+            self.open_brief(project_id)
+            return
         if action == "rename":
-            name = self.ask_text("Rename channel", "Name:", project.name)
+            name = self.ask_text("Rename project", "Name:", project.name)
             if name:
                 self.store.rename_project(project_id, name)
+                self._refresh_feeds()
         elif action == "archive":
             self._put_away_project(project_id)
             self.store.set_project_archived(project_id, True)
         elif action == "unarchive":
             self.store.set_project_archived(project_id, False)
         elif action == "delete":
-            if not confirm_delete(self, f"channel # {project.name}"):
+            if not confirm_delete(self, f"project {project.name}"):
                 return
             self._put_away_project(project_id)
             self.workspace.delete_project(project_id)  # sessions close first, then the data goes
@@ -217,6 +224,29 @@ class MainWindow(QMainWindow):
             self._put_away_chat(chat.id)
         if ("brief", project_id) in self._dialogs:
             self._dialogs.pop(("brief", project_id)).close()
+
+    def chat_action(self, chat_id: int, action: str) -> None:
+        chat = self.store.chat(chat_id)
+        if action == "rename":
+            title = self.ask_text("Rename chat", "Title:", chat.title)
+            if title:
+                self.store.rename_chat(chat_id, title)
+                self._refresh_feeds()
+        elif action == "archive":
+            self._put_away_chat(chat_id)
+            self.workspace.archive_chat(chat_id, True)  # sessions close first
+        elif action == "unarchive":
+            self.workspace.archive_chat(chat_id, False)
+        elif action == "delete":
+            if not confirm_delete(self, f"chat # {chat.title}"):
+                return
+            self._put_away_chat(chat_id)
+            self.workspace.delete_chat(chat_id)  # sessions close first, then the data goes
+        self.sidebar.reload(self.store)
+
+    def _refresh_feeds(self) -> None:
+        for view in self._feed_views.values():
+            view.refresh()
 
     def _put_away_chat(self, chat_id: int) -> None:
         for thread in self.store.threads(chat_id, include_archived=True):

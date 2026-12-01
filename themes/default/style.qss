@@ -33,11 +33,11 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 
 /* ---- sidebar ---- */
 #Sidebar { background: {{colors.panel}}; border-right: 1px solid {{colors.border}}; }
-#Sidebar QListWidget { background: {{colors.panel}}; border: none; }
-#Sidebar QListWidget::item { padding: 2px; }
-#Sidebar QListWidget::item:selected { background: {{colors.panel_alt}}; }
-#ChannelListTitle { color: {{colors.text_dim}}; font-weight: bold; padding-top: 6px; }
-#ChannelItem[archived="true"] #ChannelName { color: {{colors.text_dim}}; font-style: italic; }
+#Sidebar QTreeWidget { background: {{colors.panel}}; border: none; }
+#Sidebar QTreeWidget::item { padding: 2px; }
+#Sidebar QTreeWidget::item:selected { background: {{colors.panel_alt}}; }
+#ProjectsHeader { color: {{colors.text_dim}}; font-weight: bold; padding-top: 6px; }
+#ProjectItem[archived="true"] #ProjectName, #ChatItem[archived="true"] #ChatName { color: {{colors.text_dim}}; font-style: italic; }
 #ActivityItem { text-align: left; background: transparent; border: none; padding: 6px; }
 #ActivityItem:hover { color: {{colors.accent}}; }
 #ActivityCount { background: {{colors.warn}}; color: {{colors.bg}}; border-radius: 8px; padding: 0 6px; }

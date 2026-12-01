@@ -1,4 +1,4 @@
-"""New channel, New thread, delete confirmation and Settings dialogs."""
+"""New project, New chat, New thread, delete confirmation and Settings dialogs."""
 from pathlib import Path
 from typing import Callable
 
@@ -18,13 +18,16 @@ from .theme import Theme
 AGENTS = [("Claude Code", "claude"), ("Antigravity", "agy")]
 
 
-class NewChannelDialog(QDialog):
+class NewProjectDialog(QDialog):
+    """Name, folder and the first chat: a project never starts empty."""
+
     def __init__(self, theme: Theme, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setObjectName("NewChannelDialog")
-        self.setWindowTitle("New channel")
+        self.setObjectName("NewProjectDialog")
+        self.setWindowTitle("New project")
         self.name_edit = QLineEdit()
         self.path_edit = QLineEdit()
+        self.first_chat_edit = QLineEdit("General")
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -38,9 +41,10 @@ class NewChannelDialog(QDialog):
         form = QFormLayout(self)
         form.addRow("Name", self.name_edit)
         form.addRow("Folder", path_row)
+        form.addRow("First chat", self.first_chat_edit)
         form.addRow(buttons)
-        self.name_edit.textChanged.connect(self._validate)
-        self.path_edit.textChanged.connect(self._validate)
+        for edit in (self.name_edit, self.path_edit, self.first_chat_edit):
+            edit.textChanged.connect(self._validate)
         self._validate()
 
     def _browse(self) -> None:
@@ -52,10 +56,34 @@ class NewChannelDialog(QDialog):
 
     def _validate(self) -> None:
         path = self.path_edit.text().strip()
-        self.ok_button.setEnabled(bool(self.name_edit.text().strip()) and bool(path) and Path(path).is_dir())
+        self.ok_button.setEnabled(bool(self.name_edit.text().strip()) and bool(path) and Path(path).is_dir()
+                                  and bool(self.first_chat_edit.text().strip()))
 
-    def values(self) -> tuple[str, Path]:
-        return self.name_edit.text().strip(), Path(self.path_edit.text().strip())
+    def values(self) -> tuple[str, Path, str]:
+        return self.name_edit.text().strip(), Path(self.path_edit.text().strip()), self.first_chat_edit.text().strip()
+
+
+class NewChatDialog(QDialog):
+    """A topic inside a project: "Design doc", "Roadmap", "Phase 1"…"""
+
+    def __init__(self, theme: Theme, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("NewChatDialog")
+        self.setWindowTitle("New chat")
+        self.title_edit = QLineEdit()
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.ok_button = buttons.button(QDialogButtonBox.Ok)
+        self.ok_button.setIcon(theme.icon("add_chat"))
+        form = QFormLayout(self)
+        form.addRow("Title", self.title_edit)
+        form.addRow(buttons)
+        self.title_edit.textChanged.connect(lambda text: self.ok_button.setEnabled(bool(text.strip())))
+        self.ok_button.setEnabled(False)
+
+    def value(self) -> str:
+        return self.title_edit.text().strip()
 
 
 class NewThreadDialog(QDialog):
@@ -102,7 +130,8 @@ class NewThreadDialog(QDialog):
 
 def confirm_delete(parent: QWidget | None, what: str) -> bool:
     text = (f"Delete {what}? Messages and tasks in BabelDeck are removed. "
-            "Project files and agent sessions on disk are not touched.")
+            "Project files and agent sessions on disk are not touched. "
+            "Files in .babeldeck\\attachments are kept.")
     return QMessageBox.question(parent, "Delete", text, QMessageBox.Yes | QMessageBox.No,
                                 QMessageBox.No) == QMessageBox.Yes
 

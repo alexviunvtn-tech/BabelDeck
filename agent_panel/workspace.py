@@ -36,7 +36,7 @@ class Workspace(QObject):
     thread_opened = Signal(int)  # thread_id
     notify = Signal(str, str, int)  # title, body, thread_id
     brief_changed = Signal(str, int)  # owner ("project" | "chat") and its id: the brief or its state changed
-    thread_status = Signal(int, int, str)  # thread_id, project_id, idle | working | needs_permission | new
+    thread_status = Signal(int, int, str)  # thread_id, chat_id, idle | working | needs_permission | new
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
                  session_factory: Callable[[Thread, Store], SessionFactory] = default_session_factory,
@@ -285,7 +285,7 @@ class Workspace(QObject):
             self._store.update_task(task.id, **fields)
 
     def _on_status_changed(self, thread_id: int, status: str) -> None:
-        self.thread_status.emit(thread_id, self._controllers[thread_id].project.id, status)
+        self.thread_status.emit(thread_id, self._controllers[thread_id].chat.id, status)
 
     def _on_order_sent(self, thread_id: int) -> None:
         task = self._store.task_for_thread(thread_id)
