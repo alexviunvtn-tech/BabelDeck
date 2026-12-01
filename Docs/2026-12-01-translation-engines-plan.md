@@ -208,12 +208,12 @@ def clean_llm_output(raw: str, source: str) -> str
   - `test_settings_save_emits_change`;
   - `test_checks_report_engine_per_direction`.
 - [x] **Step 2–4: FAIL → реализовать → PASS** (весь набор зелёный, включая `test_security_rules.py` с новым запретом `llama_cpp.server`).
-- [ ] **Step 5: [Windows] Проверка Master:**
+- [x] **Step 5: [Windows] Проверка Master:**
   1. заставка показывает две строки переводчика с выбранными движками;
   2. в **Settings** поменять движок ответов агента → следующий ответ переведён новым, без перезапуска;
   3. переименовать файл модели выбранного LLM → при запуске `[FAIL]`, перевод работает на opus-mt;
   4. сообщение с кодом и путём — код и путь не тронуты на любом движке.
-- [ ] **Step 6: Commit** `feat: choose translation engine per direction in Settings`.
+- [x] **Step 6: Commit** `feat: choose translation engine per direction in Settings`.
 
 ### Task 6: Документация
 
