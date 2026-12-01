@@ -1,0 +1,85 @@
+"""Which models and efforts a thread may pick. Facts behind every choice: Docs/model-effort-probe.md."""
+import re
+import subprocess
+from dataclasses import dataclass
+from typing import Callable
+
+from agent_panel.store import Agent
+
+from .agy import find_agy
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # aliases from code.claude.com/docs/en/model-config
+
+
+@dataclass(frozen=True)
+class Choice:
+    model: str | None = None  # None = Default: nothing is passed, the agent picks
+    effort: str | None = None
+
+
+@dataclass(frozen=True)
+class AgyModel:
+    slug: str  # what goes to --model: a family ("gemini-4-neon") or a model without effort levels
+    label: str
+    efforts: tuple[str, ...]  # empty = this model takes no --effort
+
+
+_SUFFIX = re.compile(r"^(.+)-(" + "|".join(EFFORTS) + r")$")
+
+
+def parse_agy_models(output: str) -> list[AgyModel]:
+    """`agy models` prints `slug<TAB>label` lines; the effort is the slug's suffix (gemini-4-neon-high)."""
+    families: dict[str, tuple[str, list[str]]] = {}
+    for line in output.splitlines():
+        slug, tab, label = line.strip().partition("\t")
+        if not tab or not slug or not label.strip():
+            continue
+        m = _SUFFIX.match(slug)
+        if m is None:
+            families.setdefault(slug, (label.strip(), []))
+        else:
+            family = families.setdefault(m[1], (re.sub(r"\s*\([^)]*\)$", "", label.strip()), []))
+            family[1].append(m[2])
+    return [AgyModel(slug, label, tuple(e for e in EFFORTS if e in found)) for slug, (label, found) in families.items()]
+
+
+class AgyCatalog:
+    def __init__(self, run=subprocess.run, agy_path: Callable[[], str] = find_agy):
+        self._run, self._agy_path = run, agy_path
+        self._models: list[AgyModel] | None = None
+
+    def models(self, refresh: bool = False) -> list[AgyModel]:
+        """Cached in memory; a failure gives [] and is not cached."""
+        if self._models is None or refresh:
+            try:
+                r = self._run([self._agy_path(), "models"], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.SubprocessError):
+                return []
+            models = parse_agy_models(r.stdout) if r.returncode == 0 else []
+            if not models:
+                return []
+            self._models = models
+        return self._models
+
+
+def fix_choice(agent: Agent, choice: Choice, agy: list[AgyModel]) -> tuple[Choice, str | None]:
+    """A saved choice the agent would reject becomes Default, with the reason for the thread."""
+    if agent == "claude":  # a model outside CLAUDE_MODELS may be a full name: the SDK accepts it
+        if choice.effort is not None and choice.effort not in EFFORTS:
+            return Choice(choice.model, None), f"Effort {choice.effort} is not available: using Default."
+        return choice, None
+    if not agy:  # agy models failed this time: keep the choice rather than drop it
+        return choice, None
+    if choice.model is None:
+        efforts = EFFORTS  # `--effort` alone is accepted
+    else:
+        model = next((m for m in agy if m.slug == choice.model), None)
+        if model is None:
+            return Choice(), f"Model {choice.model} is no longer available: using Default."
+        efforts = model.efforts
+    if choice.effort is not None and choice.effort not in efforts:
+        where = f" for {choice.model}" if choice.model else ""
+        return Choice(choice.model, None), f"Effort {choice.effort} is not available{where}: using Default."
+    return choice, None
