@@ -1,5 +1,6 @@
 """Wiring: one ChatController per open thread, one shared translation worker, the main window."""
 import sys
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -363,6 +364,7 @@ def main() -> int:
         splash.show()
         splash.start(run_checks(DATA_DIR / "panel.db", MODELS_DIR, theme, agy_catalog=AGY_CATALOG))
     else:
+        threading.Thread(target=AGY_CATALOG.models, daemon=True).start()  # the splash check does this otherwise
         window.show()
     code = app.exec()
     workspace.shutdown()

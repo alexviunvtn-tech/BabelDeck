@@ -42,6 +42,15 @@ def parse_agy_models(output: str) -> list[AgyModel]:
     return [AgyModel(slug, label, tuple(e for e in EFFORTS if e in found)) for slug, (label, found) in families.items()]
 
 
+def agy_efforts(model: str | None, agy: list[AgyModel]) -> tuple[str, ...]:
+    """Efforts agy accepts with this --model; a model agy did not list (or no list at all) gets them all."""
+    if model is None:  # agy's own default (gemini-4-neon in the probe) is not named in `agy models`
+        # shortcut: any effort some listed model has; upgrade if agy ever names its default model
+        found = {e for m in agy for e in m.efforts}
+        return tuple(e for e in EFFORTS if e in found) if agy else EFFORTS
+    return next((m.efforts for m in agy if m.slug == model), EFFORTS)
+
+
 def _find_agy() -> str:
     from .agy import find_agy  # here, not at the top: agy -> events -> models would be a cycle
     return find_agy()
@@ -53,17 +62,14 @@ class AgyCatalog:
         self._models: list[AgyModel] | None = None
 
     def models(self, refresh: bool = False) -> list[AgyModel]:
-        """Cached in memory; a failure gives [] and is not cached."""
+        """Cached in memory, a failure ([]) too: callers sit on the UI thread. refresh=True asks agy again."""
         if self._models is None or refresh:
             try:
                 r = self._run([self._agy_path(), "models"], capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                self._models = parse_agy_models(r.stdout) if r.returncode == 0 else []
             except (OSError, subprocess.SubprocessError):
-                return []
-            models = parse_agy_models(r.stdout) if r.returncode == 0 else []
-            if not models:
-                return []
-            self._models = models
+                self._models = []
         return self._models
 
 
@@ -83,14 +89,9 @@ def fix_choice(agent: Agent, choice: Choice, agy: list[AgyModel]) -> tuple[Choic
         return choice, None
     if not agy:  # agy models failed this time: keep the choice rather than drop it
         return choice, None
-    if choice.model is None:
-        efforts = EFFORTS  # `--effort` alone is accepted
-    else:
-        model = next((m for m in agy if m.slug == choice.model), None)
-        if model is None:
-            return Choice(), f"Model {choice.model} is no longer available: using Default."
-        efforts = model.efforts
-    if choice.effort is not None and choice.effort not in efforts:
+    if choice.model is not None and all(m.slug != choice.model for m in agy):
+        return Choice(), f"Model {choice.model} is no longer available: using Default."
+    if choice.effort is not None and choice.effort not in agy_efforts(choice.model, agy):
         where = f" for {choice.model}" if choice.model else ""
         return Choice(choice.model, None), f"Effort {choice.effort} is not available{where}: using Default."
     return choice, None

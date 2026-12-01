@@ -3,7 +3,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
+from agent_panel.agents.models import Choice
 from agent_panel.store import Store
+from agent_panel.ui import channel_view
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.channel_view import ChannelView
 from agent_panel.ui.theme import load_theme
@@ -192,3 +194,31 @@ def test_bookmarks_bar_in_header(env, qtbot):
     with qtbot.waitSignal(v.hint, timeout=1000) as sig:
         bar.findChild(QPushButton, "BookmarkButton").click()
     assert sig.args == ["Only web links and files can be bookmarked."]
+
+
+def test_new_thread_pick_only_for_its_agent(env, monkeypatch):
+    store, ws, ch, view, _ = env
+    v = view()
+
+    class Dialog:  # Master picks Claude / opus in New thread
+        def __init__(self, *a, **kw):
+            pass
+
+        def exec(self):
+            return True
+
+        def values(self):
+            return "claude", "сделай"
+
+        def choice(self):
+            return Choice("opus", "high")
+
+    monkeypatch.setattr(channel_view, "NewThreadDialog", Dialog)
+    monkeypatch.setattr(v.composer, "send", lambda: None)  # Master cancels the preview
+    v._new_thread()
+    v._post("@agy go", "@agy иди")  # then types an order to another agent by hand
+    v._new_thread()
+    v._post("@claude do", "@claude сделай")
+    agy, claude = store.chats(ch.id)
+    assert (agy.model, agy.effort) == (None, None)
+    assert (claude.model, claude.effort) == ("opus", "high")

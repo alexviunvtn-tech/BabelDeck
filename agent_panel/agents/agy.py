@@ -113,7 +113,7 @@ class AgySession(AgentSession):
             if self._proc is None:
                 return  # the next start already uses the new flags
             self._restart = True
-            if not self._in_turn:
+            if not self._in_turn and not self._stopping:  # a stopped process is replaced on its exit path
                 self._drop_proc()
         self.event.emit(Notice(self.chat_id, RESTART_NOTICE))
 

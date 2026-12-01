@@ -48,7 +48,9 @@ def test_catalog_error_returns_empty():
     cat = AgyCatalog(run=_run(calls, code=1), agy_path=lambda: "agy.exe")
     assert cat.models() == []
     cat.models()
-    assert len(calls) == 2  # a failure is not cached: the next call tries again
+    assert len(calls) == 1  # a failure is cached too: the UI thread must not wait for agy again and again
+    cat.models(refresh=True)
+    assert len(calls) == 2  # Refresh Antigravity models tries again
 
 
 NEON = AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low", "high"))
@@ -67,6 +69,8 @@ def test_fix_choice_unsupported_effort():
     assert fix_choice("agy", Choice("gemini-pro-orchestrator", "low"), [ORCH])[0] == Choice("gemini-pro-orchestrator")
     assert fix_choice("agy", Choice("gemini-4-neon", "low"), [NEON]) == (Choice("gemini-4-neon", "low"), None)
     assert fix_choice("agy", Choice(None, "high"), [NEON]) == (Choice(None, "high"), None)  # `--effort` alone works
+    # agy's own default model (gemini-4-neon in the probe) has no "max": only efforts agy lists are kept
+    assert fix_choice("agy", Choice(None, "max"), [NEON, ORCH]) == (Choice(), "Effort max is not available: using Default.")
 
 
 def test_fix_choice_empty_agy_catalog_keeps_choice():

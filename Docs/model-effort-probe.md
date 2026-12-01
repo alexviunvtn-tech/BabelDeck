@@ -38,7 +38,8 @@ Effort: `low, medium, high, xhigh, max` — на Fable, Opus/Sonnet/Haiku 5.5, O
 | `--model gemini-4-neon-high --effort low` / `max` | exit 1: `conflicts with --effort=low` |
 | `--model gemini-4-carbon --effort xhigh` | exit 1: `gemini-4-carbon has no "xhigh" effort (available: low, medium, high)` |
 | `--model gemini-pro-orchestrator --effort high` | exit 1: `--effort is not supported for model …` |
-| `--effort high` без `--model` | работает |
+| `--effort high` / `low` / `xhigh` без `--model` | работает |
+| `--effort max` без `--model` | exit 1: `gemini-4-neon has no "max" effort` — своя модель по умолчанию у agy сейчас `gemini-4-neon`, в `agy models` она не помечена |
 | `--model no-such-model-xyz` | exit 1 за ~4–9 с, в stderr список моделей |
 
 Время: первая строка вывода через ~3 с, ход с запуском процесса ~40 с.
@@ -50,7 +51,8 @@ Effort: `low, medium, high, xhigh, max` — на Fable, Opus/Sonnet/Haiku 5.5, O
    Метка семейства — label без хвоста ` (High)` и т. п.
 3. Одно семейство = одна модель в списке пульта: `AgyModel(slug=семейство, label, efforts=найденные суффиксы)`.
 4. Slug без суффикса — модель как есть, `efforts=()` = **effort не поддерживается** (только Default).
-5. Пульт передаёт `--model <семейство>` и `--effort <e>` только если выбраны (Default — флаг не передаётся).
+5. При модели **Default** разрешены только effort, которые есть хоть у одной модели из списка (сейчас `low…xhigh`, без `max`).
+6. Пульт передаёт `--model <семейство>` и `--effort <e>` только если выбраны (Default — флаг не передаётся).
 
 ## Вывод для плана
 

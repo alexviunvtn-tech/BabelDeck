@@ -248,3 +248,23 @@ def test_agy_same_choice_does_not_restart(qtbot, session, argv_log):
     s.send("two")
     qtbot.waitUntil(lambda: done_count(got) == 2, timeout=10000)
     assert len(argv_log()) == 1 and not any(isinstance(e, Notice) for e in got)
+
+
+def test_agy_switch_after_stop_keeps_queued_message(qtbot, session, argv_log):
+    s, got = session()
+
+    def switch_in_window(e):  # reader thread, between the stopped turn's result line and the process exit
+        if e == Notice(5, "Stopped."):
+            s.set_choice(Choice("gemini-4-neon", None))
+
+    s.event.connect(switch_in_window)
+    s.send("please hang")
+    qtbot.waitUntil(lambda: any(isinstance(e, SessionStarted) for e in got), timeout=10000)
+    s.send("queued")
+    s.stop_turn()
+    qtbot.waitUntil(lambda: any(isinstance(e, AgentText) and e.text_en.endswith("queued") for e in got),
+                    timeout=10000)
+    [reply] = [e for e in got if isinstance(e, AgentText) and e.text_en.endswith("queued")]
+    assert reply.choice == Choice("gemini-4-neon", None)
+    assert argv_log()[-1][-2:] == ["--model", "gemini-4-neon"]
+    qtbot.waitUntil(lambda: not s.busy, timeout=5000)

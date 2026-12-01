@@ -2,12 +2,12 @@
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QComboBox
 
-from agent_panel.agents.models import CLAUDE_MODELS, EFFORTS, AgyModel, Choice
+from agent_panel.agents.models import CLAUDE_MODELS, EFFORTS, AgyModel, Choice, agy_efforts
 from agent_panel.store import Agent
 
 DEFAULT = "Default"  # item data None: nothing is passed to the agent
 RESTART_HINT = "Changing restarts Antigravity on your next message."
-EMPTY_HINT = "agy models returned nothing"
+EMPTY_HINT = "agy models returned nothing: try Refresh Antigravity models in Settings"
 
 
 def _index(combo: QComboBox, value: str | None) -> int:
@@ -58,10 +58,7 @@ class ChoicePicker(QObject):
 
     def _update_efforts(self) -> None:
         """agy: only the efforts the chosen model has; a model it did not list keeps them all."""
-        allowed = EFFORTS
-        model = self.model_combo.currentData()
-        if self._agent == "agy" and model is not None:
-            allowed = next((m.efforts for m in self._agy if m.slug == model), EFFORTS)
+        allowed = agy_efforts(self.model_combo.currentData(), self._agy) if self._agent == "agy" else EFFORTS
         for i in range(1, self.effort_combo.count()):
             self.effort_combo.model().item(i).setEnabled(self.effort_combo.itemData(i) in allowed)
         if self.effort_combo.currentData() not in (None, *allowed):

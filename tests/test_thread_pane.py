@@ -157,6 +157,8 @@ def test_header_agy_disables_unsupported_effort(env):
     assert items(model) == ["Default", "Gemini 4 Neon", "Orchestrator (Carbon)"]
     assert enabled(effort) == ["Default", "low", "high"] and effort.currentText() == "high"
     assert "restarts Antigravity" in model.toolTip()
+    model.setCurrentIndex(0)  # Default model: efforts that agy lists for any model
+    assert enabled(effort) == ["Default", "low", "high"]
     model.setCurrentIndex(2)
     assert enabled(effort) == ["Default"] and effort.currentText() == "Default"
     assert (store.chat(chat.id).model, store.chat(chat.id).effort) == ("gemini-pro-orchestrator", None)

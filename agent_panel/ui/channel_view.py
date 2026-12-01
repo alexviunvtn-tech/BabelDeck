@@ -166,7 +166,9 @@ class ChannelView(QWidget):
             self.composer.set_translation(text_en)
 
     def _post(self, text_en: str, text_ru: str) -> None:
-        choice, self._next_choice = self._next_choice, None  # None: the thread takes the Settings defaults
+        pick, self._next_choice = self._next_choice, None
+        # only for the order the dialog wrote; anything else (None) takes the Settings defaults
+        choice = pick[1] if pick and parse_order(text_ru).agent == pick[0] else None
         self._ws.post(self.channel_id, text_en, text_ru, choice)
         self.refresh()
 
@@ -174,6 +176,6 @@ class ChannelView(QWidget):
         dialog = NewThreadDialog(self._theme, self, defaults=self._ws.default_choice, agy_models=self._ws.agy_models)
         if dialog.exec():
             agent, text = dialog.values()
-            self._next_choice = dialog.choice()
+            self._next_choice = (agent, dialog.choice())
             self.composer.edit.setPlainText(f"@{agent} {text}")
             self.composer.send()  # the same path as typing it: validation, translation, preview
