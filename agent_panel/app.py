@@ -32,13 +32,14 @@ class ThreadController(QObject):
     turn_failed = Signal(int, str)  # thread_id, error text
     permission_waiting = Signal(int, bool)  # thread_id, waiting
     message_translated = Signal(int, str)  # message_id, text_ru
-    brief_wait_ms = 30_000  # the first order waits this long for the brief's translation, then goes in Russian
+    brief_wait_ms = 30_000  # the first order waits this long for the briefs' translations, then goes in Russian
 
     def __init__(self, thread: Thread, chat: Chat, project: Project, store: Store, worker: TranslationWorker,
                  session_factory: SessionFactory, theme: Theme, brief: BriefSource | None = None,
-                 agy_models: Callable[[], list[AgyModel]] = list):
+                 chat_brief: BriefSource | None = None, agy_models: Callable[[], list[AgyModel]] = list):
         super().__init__()
-        self._brief = brief or (lambda: (None, True))
+        self._brief = brief or (lambda: (None, True))  # the project's
+        self._chat_brief = chat_brief or (lambda: (None, True))
         self._closed = False
         self._waiting_brief: list[tuple[str, list]] = []  # (body_en, context); the first one gets the brief
         self._brief_timer = QTimer(self, singleShot=True)
@@ -124,7 +125,7 @@ class ThreadController(QObject):
         return None
 
     def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...]) -> None:
-        """The thread's first message carries the project brief; '#N' refs add those threads' results."""
+        """The thread's first message carries the project and chat briefs; '#N' refs add those threads' results."""
         first = not any(m.role == "user" for m in self._store.messages(self.thread.id))
         self.view.append(self._store.add_message(self.thread.id, "user", text_ru=body_ru, text_en=body_en))
         self.order_sent.emit(self.thread.id)
@@ -135,9 +136,9 @@ class ThreadController(QObject):
         if not first:
             self._dispatch(build_prompt(body_en, None, None, context))
             return
-        brief, ready = self._brief()
-        if ready:
-            self._dispatch(self._with_brief(body_en, context, brief))
+        (brief, ready), (chat_brief, chat_ready) = self._brief(), self._chat_brief()
+        if ready and chat_ready:
+            self._dispatch(self._with_brief(body_en, context, brief, chat_brief))
             return
         self._waiting_brief.append((body_en, context))
         self._add("notice", "Waiting for brief translation…")
@@ -145,29 +146,33 @@ class ThreadController(QObject):
         self._brief_timer.start(self.brief_wait_ms)
 
     def brief_ready(self) -> None:
-        """The channel's brief translation finished or failed: send what waited for it."""
+        """A brief translation (project or chat) finished or failed: send what waited, once both are ready."""
         if self._waiting_brief and not self._closed:
-            brief, ready = self._brief()
-            if ready:
-                self._flush_brief(brief)
+            (brief, ready), (chat_brief, chat_ready) = self._brief(), self._chat_brief()
+            if ready and chat_ready:
+                self._flush_brief(brief, chat_brief)
 
     def _brief_timeout(self) -> None:
+        """One shared wait: a brief that is still not ready goes in Russian."""
         if self._waiting_brief and not self._closed:
-            self._flush_brief(self._store.project(self.project.id).brief_ru or None)
+            (brief, ready), (chat_brief, chat_ready) = self._brief(), self._chat_brief()
+            self._flush_brief(brief if ready else self._store.project(self.project.id).brief_ru or None,
+                              chat_brief if chat_ready else self._store.chat(self.chat.id).brief_ru or None)
 
-    def _flush_brief(self, brief: str | None) -> None:
+    def _flush_brief(self, brief: str | None, chat_brief: str | None) -> None:
         self._brief_timer.stop()
         (body_en, context), *rest = self._waiting_brief
         self._waiting_brief = []
-        self._dispatch(self._with_brief(body_en, context, brief))
+        self._dispatch(self._with_brief(body_en, context, brief, chat_brief))
         for body, ctx in rest:
             self._dispatch(build_prompt(body, None, None, ctx))
 
-    def _with_brief(self, body_en: str, context: list, brief: str | None) -> str:
-        ch = self._store.project(self.project.id)
-        if brief and brief == ch.brief_ru and ch.brief_en_of != ch.brief_ru:
+    def _with_brief(self, body_en: str, context: list, brief: str | None, chat_brief: str | None) -> str:
+        project, chat = self._store.project(self.project.id), self._store.chat(self.chat.id)
+        if any(text and text == row.brief_ru and row.brief_en_of != row.brief_ru
+               for text, row in ((brief, project), (chat_brief, chat))):
             self._add("notice", "Brief sent in Russian: translation unavailable.")
-        return build_prompt(body_en, brief, None, context)
+        return build_prompt(body_en, brief, (chat.title, chat_brief) if chat_brief else None, context)
 
     # ------------------------------------------------------------ composer side
 

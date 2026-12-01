@@ -1,5 +1,6 @@
 """Coordinator of a project's team: thread controllers, task rules, Activity and notifications."""
 from dataclasses import dataclass
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Callable, Literal
 
@@ -8,17 +9,19 @@ from PySide6.QtCore import QObject, Signal
 from agent_panel.agents.models import AGY_CATALOG, AgyModel, Choice, default_choice
 from agent_panel.app import ThreadController, SessionFactory, session_factory as default_session_factory
 from agent_panel.orders import OrderError, check_refs, parse_order, strip_mention
-from agent_panel.store import Agent, Store, Thread
+from agent_panel.store import Agent, Chat, Project, Store, Thread
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.theme import Theme
 
 SUMMARY_CHARS = 300
+BriefOwner = Literal["project", "chat"]
 
 
 @dataclass(frozen=True)
 class ActivityItem:
     kind: Literal["permission", "review"]
     project_id: int
+    chat_id: int
     thread_id: int
     title: str
     since: str
@@ -32,7 +35,7 @@ class Workspace(QObject):
     activity_changed = Signal()
     thread_opened = Signal(int)  # thread_id
     notify = Signal(str, str, int)  # title, body, thread_id
-    brief_changed = Signal(int)  # project_id: the brief or its translation state changed
+    brief_changed = Signal(str, int)  # owner ("project" | "chat") and its id: the brief or its state changed
     thread_status = Signal(int, int, str)  # thread_id, project_id, idle | working | needs_permission | new
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
@@ -45,8 +48,8 @@ class Workspace(QObject):
         self._waiting: dict[int, str] = {}  # thread_id -> since, threads that wait for a permission answer
         self._summaries: dict[int, int] = {}  # agent message id -> feed item id, to add the Russian text later
         self._jobs: dict[str, Callable[[str | None], None]] = {}  # translation job -> callback(result or None)
-        self._brief_jobs: dict[int, str] = {}  # project_id -> Russian brief being translated now
-        self._brief_failed: dict[int, str] = {}  # project_id -> Russian brief whose translation failed
+        self._brief_jobs: dict[tuple[str, int], str] = {}  # (owner, id) -> Russian brief being translated now
+        self._brief_failed: dict[tuple[str, int], str] = {}  # (owner, id) -> Russian brief whose translation failed
         self._n = 0
         worker.done.connect(self._on_translated)
         worker.failed.connect(self._on_translation_failed)
@@ -60,7 +63,9 @@ class Workspace(QObject):
             project = self._store.project(chat.project_id)
             ctrl = ThreadController(thread, chat, project, self._store, self._worker,
                                     self._factory(thread, self._store), self._theme,
-                                    brief=lambda: self.brief_for_prompt(project.id), agy_models=self.agy_models)
+                                    brief=lambda: self.brief_for_prompt("project", project.id),
+                                    chat_brief=lambda: self.brief_for_prompt("chat", chat.id),
+                                    agy_models=self.agy_models)
             ctrl.order_sent.connect(self._on_order_sent)
             ctrl.status_changed.connect(self._on_status_changed)
             ctrl.turn_finished.connect(self._on_turn_finished)
@@ -69,6 +74,14 @@ class Workspace(QObject):
             ctrl.message_translated.connect(self._on_message_translated)
             self._controllers[thread_id] = ctrl
         return self._controllers[thread_id]
+
+    def add_project(self, name: str, path: Path, first_chat: str = "General") -> tuple[Project, Chat]:
+        """A project never starts empty: it gets its first chat at once."""
+        project = self._store.add_project(name, path)
+        return project, self._store.add_chat(project.id, first_chat)
+
+    def add_chat(self, project_id: int, title: str) -> Chat:
+        return self._store.add_chat(project_id, title)
 
     def post(self, chat_id: int, text_en: str, text_ru: str, choice: Choice | None = None) -> None:
         """A chat message. '@agent' first opens a thread with a task; anything else is a note.
@@ -119,10 +132,25 @@ class Workspace(QObject):
         self._store.delete_thread(thread_id)
         self.activity_changed.emit()
 
+    def _close_chat_threads(self, chat_id: int) -> None:
+        for thread in self._store.threads(chat_id, include_archived=True):
+            self.close_thread(thread.id)
+
+    def delete_chat(self, chat_id: int) -> None:
+        """Sessions close first, then the panel's rows go; attachment files stay in the project folder."""
+        self._close_chat_threads(chat_id)
+        self._store.delete_chat(chat_id)
+        self.activity_changed.emit()
+
+    def archive_chat(self, chat_id: int, archived: bool) -> None:
+        if archived:
+            self._close_chat_threads(chat_id)
+        self._store.set_chat_archived(chat_id, archived)
+        self.activity_changed.emit()
+
     def delete_project(self, project_id: int) -> None:
         for chat in self._store.chats(project_id, include_archived=True):
-            for thread in self._store.threads(chat.id, include_archived=True):
-                self.close_thread(thread.id)
+            self._close_chat_threads(chat.id)
         self._store.delete_project(project_id)
         self.activity_changed.emit()
 
@@ -178,64 +206,72 @@ class Workspace(QObject):
     def activity(self) -> list[ActivityItem]:
         items = []
         for thread_id, since in self._waiting.items():
-            project = self._store.project_of_thread(thread_id)
-            items.append(ActivityItem("permission", project.id, thread_id, self._title(thread_id), since))
+            chat = self._store.chat(self._store.thread(thread_id).chat_id)
+            items.append(ActivityItem("permission", chat.project_id, chat.id, thread_id, self._title(thread_id), since))
         for t in self._store.tasks(status="needs_review"):
             if t.thread_id is not None:
-                items.append(ActivityItem("review", self._store.project_of_chat(t.chat_id).id, t.thread_id, t.title,
-                                          t.updated_at))
+                items.append(ActivityItem("review", self._store.chat(t.chat_id).project_id, t.chat_id, t.thread_id,
+                                          t.title, t.updated_at))
         return items
 
-    # ------------------------------------------------------------ brief
+    # ------------------------------------------------------------ briefs: one per project, one per chat
 
-    def save_brief(self, project_id: int, brief_ru: str) -> None:
+    def _brief_row(self, owner: BriefOwner, owner_id: int) -> Project | Chat:
+        return self._store.project(owner_id) if owner == "project" else self._store.chat(owner_id)
+
+    def save_brief(self, owner: BriefOwner, owner_id: int, brief_ru: str) -> None:
         """Running threads keep what they got; new threads get this brief once its translation is ready."""
-        self._store.set_project_brief(project_id, brief_ru)
-        self._brief_failed.pop(project_id, None)
-        self.brief_for_prompt(project_id)  # starts the translation unless the cached one is for this text
-        self._brief_settled(project_id)
+        (self._store.set_project_brief if owner == "project" else self._store.set_chat_brief)(owner_id, brief_ru)
+        self._brief_failed.pop((owner, owner_id), None)
+        self.brief_for_prompt(owner, owner_id)  # starts the translation unless the cached one is for this text
+        self._brief_settled(owner, owner_id)
 
-    def brief_for_prompt(self, project_id: int) -> tuple[str | None, bool]:
+    def brief_for_prompt(self, owner: BriefOwner, owner_id: int) -> tuple[str | None, bool]:
         """(text for the agent, ready). Not ready while the current brief's translation is on its way."""
-        ch = self._store.project(project_id)
-        state = self.brief_state(project_id)
+        row = self._brief_row(owner, owner_id)
+        state = self.brief_state(owner, owner_id)
         if state == "empty":
             return None, True
         if state == "translated":
-            return ch.brief_en, True
+            return row.brief_en, True
         if state == "failed":
-            return ch.brief_ru, True
-        if self._brief_jobs.get(project_id) != ch.brief_ru:
-            source = ch.brief_ru
-            self._brief_jobs[project_id] = source
-            self.translate(source, lambda en: self._on_brief(project_id, source, en), f"brief:{project_id}")
+            return row.brief_ru, True
+        key = (owner, owner_id)
+        if self._brief_jobs.get(key) != row.brief_ru:
+            source = row.brief_ru
+            self._brief_jobs[key] = source
+            self.translate(source, lambda en: self._on_brief(owner, owner_id, source, en),
+                           f"brief:{owner}:{owner_id}")
         return None, False
 
-    def brief_state(self, project_id: int) -> Literal["empty", "translated", "translating", "failed"]:
-        ch = self._store.project(project_id)
-        if not ch.brief_ru.strip():
+    def brief_state(self, owner: BriefOwner, owner_id: int) -> Literal["empty", "translated", "translating", "failed"]:
+        row = self._brief_row(owner, owner_id)
+        if not row.brief_ru.strip():
             return "empty"
-        if ch.brief_en is not None and ch.brief_en_of == ch.brief_ru:
+        if row.brief_en is not None and row.brief_en_of == row.brief_ru:
             return "translated"
-        return "failed" if self._brief_failed.get(project_id) == ch.brief_ru else "translating"
+        return "failed" if self._brief_failed.get((owner, owner_id)) == row.brief_ru else "translating"
 
-    def _on_brief(self, project_id: int, source_ru: str, brief_en: str | None) -> None:
-        if self._brief_jobs.get(project_id) != source_ru:
+    def _on_brief(self, owner: BriefOwner, owner_id: int, source_ru: str, brief_en: str | None) -> None:
+        key = (owner, owner_id)
+        if self._brief_jobs.get(key) != source_ru:
             return  # the brief was edited again: a newer translation is on its way
-        del self._brief_jobs[project_id]
-        if not self._store.project_exists(project_id):
+        del self._brief_jobs[key]
+        if not (self._store.project_exists if owner == "project" else self._store.chat_exists)(owner_id):
             return
         if brief_en is None:
-            self._brief_failed[project_id] = source_ru
+            self._brief_failed[key] = source_ru
+        elif owner == "project":
+            self._store.set_project_brief_en(owner_id, brief_en, source_ru)
         else:
-            self._store.set_project_brief_en(project_id, brief_en, source_ru)
-        self._brief_settled(project_id)
+            self._store.set_chat_brief_en(owner_id, brief_en, source_ru)
+        self._brief_settled(owner, owner_id)
 
-    def _brief_settled(self, project_id: int) -> None:
+    def _brief_settled(self, owner: BriefOwner, owner_id: int) -> None:
         for ctrl in list(self._controllers.values()):
-            if ctrl.project.id == project_id:
+            if (ctrl.project if owner == "project" else ctrl.chat).id == owner_id:
                 ctrl.brief_ready()
-        self.brief_changed.emit(project_id)
+        self.brief_changed.emit(owner, owner_id)
 
     # ------------------------------------------------------------ controller signals
 

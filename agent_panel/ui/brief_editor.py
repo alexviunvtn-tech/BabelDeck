@@ -58,17 +58,17 @@ class BriefEditor(QDialog):
 
     def save(self) -> None:
         """Stays open: the status line shows when the translation is ready."""
-        self._ws.save_brief(self.project_id, self.text.toPlainText().strip())
+        self._ws.save_brief("project", self.project_id, self.text.toPlainText().strip())
 
     def _update_preview(self) -> None:
         self.preview.setText(self.text.toPlainText())
 
-    def _on_brief_changed(self, project_id: int) -> None:
-        if project_id == self.project_id:
+    def _on_brief_changed(self, owner: str, owner_id: int) -> None:
+        if (owner, owner_id) == ("project", self.project_id):
             self._update_status()
 
     def _update_status(self) -> None:
-        state = self._ws.brief_state(self.project_id)
+        state = self._ws.brief_state("project", self.project_id)
         self.status.setText(_STATUS[state])
         self.status.setProperty("state", state)
         self.status.style().unpolish(self.status)

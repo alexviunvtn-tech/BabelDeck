@@ -137,8 +137,7 @@ class MainWindow(QMainWindow):
     def new_project(self) -> None:
         dialog = NewChannelDialog(self.theme, self)
         if dialog.exec():
-            project = self.store.add_project(*dialog.values())
-            self.store.add_chat(project.id, "General")
+            project, _chat = self.workspace.add_project(*dialog.values())
             self.sidebar.reload(self.store)
             self.sidebar.select_project(project.id)
 

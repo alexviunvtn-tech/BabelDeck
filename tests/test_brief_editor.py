@@ -58,6 +58,6 @@ def test_status_reflects_translation_state(env, monkeypatch):
     status = ed.findChild(QLabel, "BriefStatus")
     for state, text in (("empty", "No brief yet"), ("translating", "Translating…"), ("translated", "Translated"),
                         ("failed", "Not translated: sent in Russian")):
-        monkeypatch.setattr(ws, "brief_state", lambda _cid, s=state: s)
-        ws.brief_changed.emit(ch.id)
+        monkeypatch.setattr(ws, "brief_state", lambda _owner, _id, s=state: s)
+        ws.brief_changed.emit("project", ch.id)
         assert status.text() == text and status.property("state") == state

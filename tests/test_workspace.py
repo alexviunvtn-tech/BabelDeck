@@ -283,36 +283,36 @@ def benv(qtbot, tmp_path):
 def test_brief_translated_once(benv, qtbot):
     ws, store, tr, sessions = benv
     ch = new_chat(store)
-    ws.save_brief(ch.project_id, "цели проекта")
+    ws.save_brief("project", ch.project_id, "цели проекта")
     ws.post(ch.id, "@claude a", "@claude а")  # sent while the translation is still on its way
     qtbot.waitUntil(lambda: store.project(ch.project_id).brief_en == "[en]цели проекта", timeout=3000)
     ws.post(ch.id, "@agy b", "@agy б")
     qtbot.waitUntil(lambda: len(sessions) == 2 and all(s.sent for s in sessions), timeout=3000)
     assert tr.calls.count("цели проекта") == 1
     assert all(s.sent[0].startswith("Project brief:\n[en]цели проекта\n\n") for s in sessions)
-    assert ws.brief_for_prompt(ch.project_id) == ("[en]цели проекта", True)
+    assert ws.brief_for_prompt("project", ch.project_id) == ("[en]цели проекта", True)
 
 
 def test_brief_edit_retranslates(benv, qtbot):
     ws, store, tr, _ = benv
     ch = new_chat(store)
-    ws.save_brief(ch.project_id, "старый")
+    ws.save_brief("project", ch.project_id, "старый")
     qtbot.waitUntil(lambda: store.project(ch.project_id).brief_en == "[en]старый", timeout=3000)
-    ws.save_brief(ch.project_id, "новый")
-    assert ws.brief_for_prompt(ch.project_id) == (None, False)  # translation on its way
+    ws.save_brief("project", ch.project_id, "новый")
+    assert ws.brief_for_prompt("project", ch.project_id) == (None, False)  # translation on its way
     qtbot.waitUntil(lambda: store.project(ch.project_id).brief_en == "[en]новый", timeout=3000)
     assert tr.calls == ["старый", "новый"]
-    ws.save_brief(ch.project_id, "")
-    assert ws.brief_for_prompt(ch.project_id) == (None, True)
+    ws.save_brief("project", ch.project_id, "")
+    assert ws.brief_for_prompt("project", ch.project_id) == (None, True)
 
 
 def test_order_waits_for_fresh_brief(benv, qtbot):
     ws, store, tr, sessions = benv
     ch = new_chat(store)
-    ws.save_brief(ch.project_id, "старый")
+    ws.save_brief("project", ch.project_id, "старый")
     qtbot.waitUntil(lambda: store.project(ch.project_id).brief_en == "[en]старый", timeout=3000)
     tr.slow.add("новый")
-    ws.save_brief(ch.project_id, "новый")
+    ws.save_brief("project", ch.project_id, "новый")
     ws.post(ch.id, "@claude go", "@claude иди")
     [chat] = store.threads(ch.id)
     assert sessions == [] or sessions[0].sent == []  # nothing left with the old brief
@@ -326,8 +326,8 @@ def test_brief_falls_back_to_russian_with_notice(benv, qtbot):
     tr.fail.add("цели")
     ch = new_chat(store)
     threads = []
-    ws.brief_changed.connect(lambda _cid: threads.append(threading.current_thread()))
-    ws.save_brief(ch.project_id, "цели")
+    ws.brief_changed.connect(lambda _owner, _id: threads.append(threading.current_thread()))
+    ws.save_brief("project", ch.project_id, "цели")
     ws.post(ch.id, "@claude go", "@claude иди")
     qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
     assert set(threads) == {threading.main_thread()}  # a failed translation is handled in the GUI thread
@@ -335,7 +335,7 @@ def test_brief_falls_back_to_russian_with_notice(benv, qtbot):
     [chat] = store.threads(ch.id)
     notices = [m.text_en for m in store.messages(chat.id) if m.role == "notice"]
     assert notices.count("Brief sent in Russian: translation unavailable.") == 1
-    assert ws.brief_for_prompt(ch.project_id) == ("цели", True)
+    assert ws.brief_for_prompt("project", ch.project_id) == ("цели", True)
 
 
 def test_brief_wait_gives_up_after_timeout(benv, qtbot, monkeypatch):
@@ -343,7 +343,7 @@ def test_brief_wait_gives_up_after_timeout(benv, qtbot, monkeypatch):
     monkeypatch.setattr(ThreadController, "brief_wait_ms", 100)
     tr.slow.add("цели")
     ch = new_chat(store)
-    ws.save_brief(ch.project_id, "цели")
+    ws.save_brief("project", ch.project_id, "цели")
     ws.post(ch.id, "@claude go", "@claude иди")
     qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=400)
     assert sessions[0].sent[0] == "Project brief:\nцели\n\nTask:\ngo"
@@ -439,3 +439,142 @@ def test_stale_agy_model_fixed_on_open(env):
     ws.controller(chat.id)
     assert (store.thread(chat.id).model, store.thread(chat.id).effort) == (None, None)
     assert store.messages(chat.id)[-1].text_en == "Model gemini-3-old is no longer available: using Default."
+
+
+# ---------------------------------------------------------------- v3: chats with their own brief
+
+
+def test_add_project_creates_first_chat(env):
+    ws, store, *_ = env
+    project, chat = ws.add_project("DieselDrive", Path("."))
+    assert (chat.project_id, chat.title, store.project(project.id).name) == (project.id, "General", "DieselDrive")
+    _, named = ws.add_project("Other", Path("."), first_chat="Design doc")
+    assert named.title == "Design doc"
+    phase = ws.add_chat(project.id, "Phase 1")
+    assert [c.title for c in store.chats(project.id)] == ["General", "Phase 1"] and phase.project_id == project.id
+
+
+def test_post_creates_thread_in_chat(env):
+    ws, store, sessions, *_ = env
+    project, design = ws.add_project("p", Path("."))
+    phase = ws.add_chat(project.id, "Phase 1")
+    ws.post(phase.id, "@claude build", "@claude собери")
+    [t] = store.threads(phase.id)
+    assert store.threads(design.id) == [] and store.feed(design.id) == []
+    [task] = store.tasks(chat_id=phase.id)
+    assert task.thread_id == t.id
+    assert [(f.kind, f.thread_id) for f in store.feed(phase.id)] == [("order", t.id)]
+
+
+def test_first_prompt_has_both_briefs(benv, qtbot):
+    ws, store, tr, sessions = benv
+    project, chat = ws.add_project("p", Path("."), first_chat="Phase 1")
+    ws.save_brief("project", project.id, "цели")
+    ws.save_brief("chat", chat.id, "коробка")
+    qtbot.waitUntil(lambda: ws.brief_state("chat", chat.id) == "translated", timeout=3000)
+    ws.post(chat.id, "@claude go", "@claude иди")
+    assert sessions[0].sent == ["Project brief:\n[en]цели\n\nChat brief (Phase 1):\n[en]коробка\n\nTask:\ngo"]
+    ws.controller(store.threads(chat.id)[0].id).send_order("more", "ещё", ())
+    assert sessions[0].sent[1] == "more"  # briefs go only into the first message
+
+
+def test_waits_for_both_briefs(benv, qtbot):
+    ws, store, tr, sessions = benv
+    project, chat = ws.add_project("p", Path("."), first_chat="Phase 1")
+    tr.slow.add("коробка")
+    ws.save_brief("project", project.id, "цели")
+    ws.save_brief("chat", chat.id, "коробка")
+    qtbot.waitUntil(lambda: ws.brief_state("project", project.id) == "translated", timeout=3000)
+    ws.post(chat.id, "@claude go", "@claude иди")
+    assert sessions == [] or sessions[0].sent == []  # the project brief is ready, the chat brief is not
+    [t] = store.threads(chat.id)
+    assert any(m.text_en == "Waiting for brief translation…" for m in store.messages(t.id))
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
+    assert sessions[0].sent[0] == "Project brief:\n[en]цели\n\nChat brief (Phase 1):\n[en]коробка\n\nTask:\ngo"
+
+
+def test_both_briefs_go_in_russian_after_timeout(benv, qtbot, monkeypatch):
+    ws, store, tr, sessions = benv
+    monkeypatch.setattr(ThreadController, "brief_wait_ms", 100)
+    tr.slow.update({"цели", "коробка"})
+    project, chat = ws.add_project("p", Path("."), first_chat="Phase 1")
+    ws.save_brief("project", project.id, "цели")
+    ws.save_brief("chat", chat.id, "коробка")
+    ws.post(chat.id, "@claude go", "@claude иди")
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=600)
+    assert sessions[0].sent[0] == "Project brief:\nцели\n\nChat brief (Phase 1):\nкоробка\n\nTask:\ngo"
+    [t] = store.threads(chat.id)
+    notices = [m.text_en for m in store.messages(t.id) if m.role == "notice"]
+    assert notices.count("Brief sent in Russian: translation unavailable.") == 1
+    qtbot.wait(1200)  # the late translations do not send the order again
+    assert len(sessions[0].sent) == 1
+
+
+def test_empty_chat_brief_does_not_wait(benv, qtbot):
+    ws, store, tr, sessions = benv
+    project, chat = ws.add_project("p", Path("."))
+    ws.save_brief("project", project.id, "цели")
+    qtbot.waitUntil(lambda: ws.brief_state("project", project.id) == "translated", timeout=3000)
+    assert ws.brief_state("chat", chat.id) == "empty" and ws.brief_for_prompt("chat", chat.id) == (None, True)
+    ws.post(chat.id, "@claude go", "@claude иди")
+    assert sessions[0].sent == ["Project brief:\n[en]цели\n\nTask:\ngo"]  # at once, nothing to wait for
+
+
+def test_chat_brief_change_signal_names_owner(benv, qtbot):
+    ws, store, tr, sessions = benv
+    project, chat = ws.add_project("p", Path("."))
+    got = []
+    ws.brief_changed.connect(lambda owner, owner_id: got.append((owner, owner_id)))
+    ws.save_brief("chat", chat.id, "коробка")
+    qtbot.waitUntil(lambda: store.chat(chat.id).brief_en == "[en]коробка", timeout=3000)
+    assert got == [("chat", chat.id), ("chat", chat.id)]  # saved (translating), then translated
+    assert store.project(project.id).brief_ru == ""
+
+
+def test_delete_chat_while_working(env, qtbot, tmp_path, monkeypatch):
+    from agent_panel.agents.events import AgentText
+    ws, store, sessions, scripts, *_ = env
+    scripts["claude"] = ["WAIT"]
+    project, a = ws.add_project("p", tmp_path)
+    b = ws.add_chat(project.id, "Phase 1")
+    ws.post(a.id, "@claude go", "@claude иди")
+    ws.post(b.id, "@claude more", "@claude ещё")
+    [ta], [tb] = store.threads(a.id), store.threads(b.id)
+    copy = tmp_path / ".babeldeck" / "attachments" / "x.png"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"png")
+    store.add_attachment(project.id, ".babeldeck/attachments/x.png", "x.png", "image",
+                         message_id=store.messages(ta.id)[0].id)
+    closed_at_delete = []
+    real = store.delete_chat
+    monkeypatch.setattr(store, "delete_chat", lambda cid: (closed_at_delete.append(sessions[0].closed), real(cid)))
+    ws.delete_chat(a.id)
+    assert closed_at_delete == [True]  # the session closes before the data goes
+    assert not sessions[1].closed and store.thread_exists(tb.id)
+    assert not store.chat_exists(a.id) and not store.thread_exists(ta.id)
+    sessions[0].event.emit(AgentText(ta.id, "late"))  # a late event is dropped quietly
+    qtbot.wait(50)
+    assert copy.exists()  # attachment files stay on disk
+
+
+def test_archive_chat_closes_its_threads(env):
+    ws, store, sessions, scripts, *_ = env
+    scripts["claude"] = ["WAIT"]
+    project, chat = ws.add_project("p", Path("."))
+    ws.post(chat.id, "@claude go", "@claude иди")
+    ws.archive_chat(chat.id, True)
+    assert sessions[0].closed and store.chat(chat.id).archived
+    ws.archive_chat(chat.id, False)
+    assert not store.chat(chat.id).archived
+
+
+def test_activity_items_carry_project_and_chat(env, qtbot):
+    ws, store, *_ = env
+    ws.add_project("first", Path("."))  # so the ids of project, chat and thread all differ
+    project, _ = ws.add_project("p", Path("."))
+    phase = ws.add_chat(project.id, "Phase 1")
+    ws.post(phase.id, "@claude go", "@claude иди")
+    [t] = store.threads(phase.id)
+    qtbot.waitUntil(lambda: len(ws.activity()) == 1, timeout=3000)
+    [item] = ws.activity()
+    assert (item.kind, item.project_id, item.chat_id, item.thread_id) == ("review", project.id, phase.id, t.id)
