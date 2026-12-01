@@ -33,6 +33,7 @@ class FakeSession(AgentSession):
                     self._busy = False
                     return
                 text = self._queue.pop(0)
+                self.turn_choice = self._choice
             time.sleep(self.delay)
             for make in self.script:
                 if make == "WAIT":
@@ -44,6 +45,9 @@ class FakeSession(AgentSession):
                     with self._lock:
                         self._busy = bool(self._queue)
                 self.event.emit(e)
+
+    def set_choice(self, choice):
+        self._choice = choice
 
     def answer_permission(self, request_id, decision):
         self.answers.append((request_id, decision))

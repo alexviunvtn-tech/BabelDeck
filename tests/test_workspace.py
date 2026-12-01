@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from agent_panel.agents.events import AgentFailed, PermissionAsked, TurnDone
+from agent_panel.agents.models import AgyModel, Choice
 from agent_panel.store import Store
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.theme import load_theme
@@ -396,3 +397,44 @@ def test_archiving_a_working_thread_does_not_leave_task_working(env, qtbot):
     ws.close_thread(chat.id)  # archive and app shutdown both close the thread mid-turn
     t = store.task_for_chat(chat.id)
     assert (t.status, t.note) == ("needs_review", "Stopped before the agent finished.")
+
+
+# ---------------------------------------------------------------- model and effort
+
+def test_new_thread_copies_defaults(env):
+    ws, store, *_ = env
+    ch = channel(store)
+    store.set_setting("claude_model", "sonnet")
+    store.set_setting("claude_effort", "low")
+    store.set_setting("agy_model", "gemini-4-neon")
+    ws.post(ch.id, "@claude do it", "@claude сделай")
+    ws.post(ch.id, "@agy do it", "@agy сделай")
+    ws.post(ch.id, "@claude go", "@claude иди", choice=Choice("opus", None))  # New thread dialog's own pick
+    claude, agy, picked = store.chats(ch.id)
+    assert (claude.model, claude.effort) == ("sonnet", "low")
+    assert (agy.model, agy.effort) == ("gemini-4-neon", None)
+    assert (picked.model, picked.effort) == ("opus", None)
+    task = store.add_task(ch.id, "todo")
+    assigned = store.chat(ws.assign(task.id, "claude"))
+    assert (assigned.model, assigned.effort) == ("sonnet", "low")
+
+
+def test_changing_defaults_keeps_old_threads(env):
+    ws, store, *_ = env
+    ch = channel(store)
+    store.set_setting("claude_model", "sonnet")
+    ws.post(ch.id, "@claude do it", "@claude сделай")
+    store.set_setting("claude_model", "")
+    ws.post(ch.id, "@claude more", "@claude ещё")
+    old, new = store.chats(ch.id)
+    assert old.model == "sonnet" and new.model is None
+
+
+def test_stale_agy_model_fixed_on_open(env):
+    ws, store, *_ = env
+    ws._agy_models = lambda: [AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low",))]
+    ch = channel(store)
+    chat = store.add_chat(ch.id, "t", "agy", model="gemini-3-old", effort="high")
+    ws.controller(chat.id)
+    assert (store.chat(chat.id).model, store.chat(chat.id).effort) == (None, None)
+    assert store.messages(chat.id)[-1].text_en == "Model gemini-3-old is no longer available: using Default."

@@ -8,6 +8,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from agent_panel.agents.base import AgentSession
+from agent_panel.agents.models import AgyModel, Choice, fix_choice
 from agent_panel.agents.events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse,
                                        TurnDone)
 from agent_panel.orders import (AGENT_LABELS, OrderError, build_prompt, check_refs, parse_order, strip_mention,
@@ -33,7 +34,8 @@ class ChatController(QObject):
     brief_wait_ms = 30_000  # the first order waits this long for the brief's translation, then goes in Russian
 
     def __init__(self, chat: Chat, channel: Channel, store: Store, worker: TranslationWorker,
-                 session_factory: SessionFactory, theme: Theme, brief: BriefSource | None = None):
+                 session_factory: SessionFactory, theme: Theme, brief: BriefSource | None = None,
+                 agy_models: Callable[[], list[AgyModel]] = list):
         super().__init__()
         self._brief = brief or (lambda: (None, True))
         self._closed = False
@@ -61,6 +63,13 @@ class ChatController(QObject):
         lay.addWidget(self.composer)
         self._theme = theme
         self.view.show_messages(store.messages(chat.id))
+        if chat.model or chat.effort:  # a saved choice the agent would now reject goes back to Default
+            choice, why = fix_choice(chat.agent, Choice(chat.model, chat.effort),
+                                     agy_models() if chat.agent == "agy" else [])
+            if why:
+                store.set_chat_choice(chat.id, choice.model, choice.effort)
+                self.chat = store.chat(chat.id)
+                self._add("notice", why)
 
         self.composer.translate_requested.connect(self._translate_input)
         self.composer.send_requested.connect(self._send)
@@ -74,6 +83,15 @@ class ChatController(QObject):
         self._active = active
         if active and self._status == "new":
             self._set_status("idle")
+
+    def set_choice(self, choice: Choice) -> None:
+        """Model and effort for the next turns of this thread; a running turn finishes on the old ones."""
+        self._store.set_chat_choice(self.chat.id, choice.model, choice.effort)
+        self.chat = self._store.chat(self.chat.id)
+        if self._session is not None:
+            self._session.set_choice(choice)
+        self._add("notice", f"Model: {choice.model or 'Default'} · Effort: {choice.effort or 'Default'} — "
+                            "from your next message.")
 
     def close(self) -> None:
         """Ends the session; events and translations that arrive later are dropped."""
@@ -166,6 +184,8 @@ class ChatController(QObject):
         if self._session is None:
             sid = self._store.chat(self.chat.id).agent_session_id
             self._session = self._factory(self.chat.id, self.channel.path, sid)
+            chat = self._store.chat(self.chat.id)
+            self._session.set_choice(Choice(chat.model, chat.effort))
             self._resuming = sid is not None
             self._session.event.connect(self._on_event)
         self.composer.set_busy(True)  # before send(): a failing send reports at once and sets idle
@@ -206,7 +226,7 @@ class ChatController(QObject):
             self._store.set_session_id(self.chat.id, e.session_id)  # at once: survives a crash mid-turn
             self._resuming = False
         elif isinstance(e, AgentText):
-            m = self._add("agent", e.text_en)
+            m = self._add("agent", e.text_en, e.choice if e.choice is not None else self._session.turn_choice)
             self._last_agent = m.id
             job = f"out:{self.chat.id}:{m.id}"
             self._jobs[job] = m.id
@@ -256,8 +276,9 @@ class ChatController(QObject):
         self.composer.set_busy(busy)
         self._set_status("working" if busy else "idle" if self._active else "new")
 
-    def _add(self, role: str, text_en: str):
-        m = self._store.add_message(self.chat.id, role, text_en=text_en)
+    def _add(self, role: str, text_en: str, choice: Choice | None = None):
+        m = self._store.add_message(self.chat.id, role, text_en=text_en, model=choice and choice.model,
+                                    effort=choice and choice.effort)
         self.view.append(m)
         return m
 

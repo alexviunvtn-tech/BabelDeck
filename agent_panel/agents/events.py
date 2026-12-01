@@ -14,7 +14,7 @@ class SessionStarted:
 class AgentText:
     chat_id: int
     text_en: str
-    choice: Choice = Choice()  # model and effort of the turn that wrote it, stamped when it is emitted
+    choice: Choice | None = None  # model and effort of the turn that wrote it; sessions stamp it on emit
 
 
 @dataclass(frozen=True)

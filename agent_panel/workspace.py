@@ -5,6 +5,7 @@ from typing import Callable, Literal
 
 from PySide6.QtCore import QObject, Signal
 
+from agent_panel.agents.models import AGY_CATALOG, AgyModel, Choice
 from agent_panel.app import ChatController, SessionFactory, session_factory as default_session_factory
 from agent_panel.orders import OrderError, check_refs, parse_order, strip_mention
 from agent_panel.store import Agent, Chat, Store
@@ -35,9 +36,11 @@ class Workspace(QObject):
     thread_status = Signal(int, int, str)  # chat_id, channel_id, idle | working | needs_permission | new
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
-                 session_factory: Callable[[Chat, Store], SessionFactory] = default_session_factory):
+                 session_factory: Callable[[Chat, Store], SessionFactory] = default_session_factory,
+                 agy_models: Callable[[], list[AgyModel]] = AGY_CATALOG.models):
         super().__init__()
         self._store, self._worker, self._theme, self._factory = store, worker, theme, session_factory
+        self._agy_models = agy_models
         self._controllers: dict[int, ChatController] = {}
         self._waiting: dict[int, str] = {}  # chat_id -> since, threads that wait for a permission answer
         self._summaries: dict[int, int] = {}  # agent message id -> feed item id, to add the Russian text later
@@ -55,7 +58,7 @@ class Workspace(QObject):
             chat = self._store.chat(chat_id)
             ctrl = ChatController(chat, self._store.channel(chat.channel_id), self._store, self._worker,
                                   self._factory(chat, self._store), self._theme,
-                                  brief=lambda: self.brief_for_prompt(chat.channel_id))
+                                  brief=lambda: self.brief_for_prompt(chat.channel_id), agy_models=self._agy_models)
             ctrl.order_sent.connect(self._on_order_sent)
             ctrl.status_changed.connect(self._on_status_changed)
             ctrl.turn_finished.connect(self._on_turn_finished)
@@ -65,20 +68,22 @@ class Workspace(QObject):
             self._controllers[chat_id] = ctrl
         return self._controllers[chat_id]
 
-    def post(self, channel_id: int, text_en: str, text_ru: str) -> None:
+    def post(self, channel_id: int, text_en: str, text_ru: str, choice: Choice | None = None) -> None:
         """A channel message. '@agent' first opens a thread with a task; anything else is a note.
-        The agent and '#N' refs come from the Russian original only: the translator may mangle them."""
+        The agent and '#N' refs come from the Russian original only: the translator may mangle them.
+        choice: the new thread's model and effort; None = the defaults from Settings."""
         order = parse_order(text_ru)
         if order.agent is None:
             self._store.add_feed(channel_id, "note", text_ru=text_ru, text_en=text_en)
             return
         check_refs(order, self._store, channel_id)
-        chat = self._open(channel_id, order.agent, order.body, text_ru, text_en)
+        chat = self._open(channel_id, order.agent, order.body, text_ru, text_en, choice=choice)
         self.controller(chat.id).send_order(strip_mention(text_en), order.body, order.refs)
 
     def _open(self, channel_id: int, agent: Agent, body_ru: str, text_ru: str, text_en: str | None,
-              task_id: int | None = None) -> Chat:
-        chat = self._store.add_chat(channel_id, body_ru[:60] or "thread", agent)
+              task_id: int | None = None, choice: Choice | None = None) -> Chat:
+        choice = choice or self.default_choice(agent)  # copied: later changes to the defaults leave it alone
+        chat = self._store.add_chat(channel_id, body_ru[:60] or "thread", agent, choice.model, choice.effort)
         if task_id is None:
             self._store.add_task(channel_id, body_ru[:80], agent, chat.id, "working")
         else:
@@ -87,6 +92,11 @@ class Workspace(QObject):
         self.thread_opened.emit(chat.id)
         self.activity_changed.emit()
         return chat
+
+    def default_choice(self, agent: Agent) -> Choice:
+        """Settings → Agents; an empty value is Default."""
+        return Choice(self._store.get_setting(f"{agent}_model", "") or None,
+                      self._store.get_setting(f"{agent}_effort", "") or None)
 
     def close_thread(self, chat_id: int) -> None:
         ctrl = self._controllers.pop(chat_id, None)

@@ -67,6 +67,9 @@ class AgyCatalog:
         return self._models
 
 
+AGY_CATALOG = AgyCatalog()  # one per app: the startup check fills the cache the threads then use
+
+
 def fix_choice(agent: Agent, choice: Choice, agy: list[AgyModel]) -> tuple[Choice, str | None]:
     """A saved choice the agent would reject becomes Default, with the reason for the thread."""
     if agent == "claude":  # a model outside CLAUDE_MODELS may be a full name: the SDK accepts it

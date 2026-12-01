@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtWidgets import QPushButton
 
 from agent_panel.agents.events import AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, TurnDone
+from agent_panel.agents.models import Choice
 from agent_panel.app import ChatController
 from agent_panel.store import Store
 from agent_panel.translate.worker import TranslationWorker
@@ -232,3 +233,39 @@ def test_plain_failure_without_resume_has_no_hint(qtbot, env):
     qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.chat.id)), timeout=3000)
     qtbot.wait(50)
     assert not any(m.role == "notice" for m in store.messages(c.chat.id))
+
+
+# ---------------------------------------------------------------- model and effort
+
+def test_set_choice_saves_and_notifies(qtbot, env):
+    store, make = env
+    c, sessions, _ = make()
+    c.set_choice(Choice("opus", "high"))  # before the first message: the session starts with it
+    chat = store.chat(c.chat.id)
+    assert (chat.model, chat.effort) == ("opus", "high")
+    assert store.messages(c.chat.id)[-1].text_en == "Model: opus · Effort: high — from your next message."
+    c.composer.send_requested.emit("hi", "hi")
+    qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
+    assert sessions[0].choice == Choice("opus", "high")
+    c.set_choice(Choice(None, "low"))  # a live session gets it too
+    assert sessions[0].choice == Choice(None, "low")
+    assert store.messages(c.chat.id)[-1].text_en == "Model: Default · Effort: low — from your next message."
+
+
+def test_reply_signed_with_turn_choice(qtbot, env):
+    store, make = env
+    c, sessions, _ = make()
+    c.set_choice(Choice("sonnet", "low"))
+    c.composer.send_requested.emit("hi", "hi")
+    qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
+    [reply] = [m for m in store.messages(c.chat.id) if m.role == "agent"]
+    assert (reply.model, reply.effort) == ("sonnet", "low")  # FakeSession does not stamp: turn_choice is used
+
+
+def test_reply_signed_with_stamped_choice(qtbot, env):
+    store, make = env
+    c, _, _ = make(script=[lambda ch, t: AgentText(ch, "r", Choice("opus", None)), lambda ch, t: TurnDone(ch, 1, 1, None)])
+    c.composer.send_requested.emit("hi", "hi")
+    qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
+    [reply] = [m for m in store.messages(c.chat.id) if m.role == "agent"]
+    assert (reply.model, reply.effort) == ("opus", None)
