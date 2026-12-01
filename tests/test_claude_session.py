@@ -69,6 +69,14 @@ class FakeClient:
     def __init__(self, script, log, hold: asyncio.Event | None = None):
         self.script, self.log, self.hold = script, log, hold
         self.prompts = []
+        self.later = asyncio.Queue()  # messages that arrive between turns (background tasks)
+
+    async def receive_messages(self):
+        while True:
+            yield await self.later.get()
+
+    async def stop_task(self, task_id):
+        self.log.append(f"stop_task:{task_id}")
 
     async def get_server_info(self):
         return self.server_info
@@ -392,3 +400,59 @@ def test_no_server_info_no_commands(qtbot, session_with):
     s.send("a")
     qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
     assert not any(isinstance(e, CommandsAvailable) for e in got)
+
+
+# ---------------------------------------------------------------- background tasks
+
+def _task_msgs():
+    return [
+        sdk.TaskStartedMessage(subtype="task_started", data={}, task_id="b1", description="ping -n 60 127.0.0.1",
+                               uuid="u1", session_id="s", task_type="local_bash"),
+        sdk.TaskStartedMessage(subtype="task_started", data={}, task_id="a1", description="List files",
+                               uuid="u2", session_id="s", task_type="local_agent"),
+        sdk.TaskStartedMessage(subtype="task_started", data={}, task_id="r1", description="remote",
+                               uuid="u3", session_id="s", task_type="remote_agent"),
+        sdk.TaskProgressMessage(subtype="task_progress", data={}, task_id="a1", description="List files",
+                                usage={"total_tokens": 1, "tool_uses": 1, "duration_ms": 5}, uuid="u4",
+                                session_id="s", last_tool_name="Glob"),
+        sdk.TaskNotificationMessage(subtype="task_notification", data={}, task_id="a1", status="completed",
+                                    output_file="", summary="3 files", uuid="u5", session_id="s"),
+        sdk.TaskUpdatedMessage(subtype="task_updated", data={}, task_id="b1", patch={"status": "killed"},
+                               status="killed"),
+        sdk.TaskUpdatedMessage(subtype="task_updated", data={}, task_id="r1", patch={"description": "x"}),
+    ]
+
+
+def test_task_messages_to_events():
+    from agent_panel.agents.events import BackgroundDone, BackgroundProgress, BackgroundStarted
+
+    evs = [e for m in _task_msgs() for e in claude_message_to_events(7, m)]
+    assert evs == [
+        BackgroundStarted(7, "b1", "command", "ping -n 60 127.0.0.1"),
+        BackgroundStarted(7, "a1", "subagent", "List files"),
+        BackgroundStarted(7, "r1", "remote_agent", "remote"),
+        BackgroundProgress(7, "a1", "List files", "Glob"),
+        BackgroundDone(7, "a1", "completed", "3 files"),
+        BackgroundDone(7, "b1", "stopped", ""),
+    ]
+
+
+def test_stop_calls_stop_task(qtbot, session_with):
+    s, got, log = session_with(lambda p: messages("simple_reply"))
+    s.send("x")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    s.stop_background("b1")
+    qtbot.waitUntil(lambda: "stop_task:b1" in log, timeout=5000)
+
+
+def test_background_events_after_turn_end(qtbot, session_with):
+    from agent_panel.agents.events import BackgroundDone
+
+    s, got, log = session_with(lambda p: messages("simple_reply"))
+    s.send("x")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    s._ev_loop.call_soon_threadsafe(s._fake.later.put_nowait, _task_msgs()[4])  # finishes while no turn runs
+    qtbot.waitUntil(lambda: any(isinstance(e, BackgroundDone) for e in got), timeout=5000)
+    s.send("y")  # the next turn still gets its own reply
+    qtbot.waitUntil(lambda: sum(isinstance(e, TurnDone) for e in got) == 2, timeout=5000)
+    assert not s.busy

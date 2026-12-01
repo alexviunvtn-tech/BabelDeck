@@ -44,5 +44,8 @@ class AgentSession(QObject):
     def stop_turn(self) -> None:
         raise NotImplementedError
 
+    def stop_background(self, task_id: str) -> None:
+        """Stops one background task; only sessions that report BackgroundStarted have any."""
+
     def close(self) -> None:
         raise NotImplementedError

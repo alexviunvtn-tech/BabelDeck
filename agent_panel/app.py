@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushBu
 
 from agent_panel.agents.base import AgentSession
 from agent_panel.agents.models import AgyModel, Choice, fix_choice
-from agent_panel.agents.events import (AgentFailed, AgentText, CommandsAvailable, Notice, PermissionAsked,
-                                       SessionStarted, ToolUse, TurnDone)
+from agent_panel.agents.events import (AgentFailed, AgentText, BackgroundDone, BackgroundProgress, BackgroundStarted,
+                                       CommandsAvailable, Notice, PermissionAsked, SessionStarted, ToolUse, TurnDone)
 from agent_panel.orders import (AGENT_LABELS, HANDOFF_PROMPT, OrderError, build_prompt, check_refs, parse_order,
                                 strip_mention, thread_summary_en)
 from agent_panel.store import Chat, Project, Store, Thread
@@ -23,6 +23,7 @@ from agent_panel.ui.theme import Theme
 
 SessionFactory = Callable[[int, Path, str | None], AgentSession]
 BriefSource = Callable[[], tuple[str | None, bool]]  # (brief text for the agent, ready)
+_DONE_LINE = {"completed": ("✓", "finished"), "failed": ("✗", "failed"), "stopped": ("■", "stopped")}
 ATTACH_NOTICE = "Attachments are copied to .babeldeck\\attachments in the project folder."
 HANDOFF_AFTER = "40"  # Settings default: visible messages before the "Continue in new thread" hint; 0 = off
 
@@ -35,6 +36,7 @@ class ThreadController(QObject):
     permission_waiting = Signal(int, bool)  # thread_id, waiting
     message_translated = Signal(int, str)  # message_id, text_ru
     continue_requested = Signal(int)  # thread_id: Master clicked Continue in new thread on the hint
+    background_changed = Signal(int)  # thread_id: a background task started, changed or ended
     brief_wait_ms = 30_000  # the first order waits this long for the briefs' translations, then goes in Russian
 
     def __init__(self, thread: Thread, chat: Chat, project: Project, store: Store, worker: TranslationWorker,
@@ -63,6 +65,7 @@ class ThreadController(QObject):
         self._handoff_reply: str | None = None
         self._handoff_error: str | None = None
         self._swallow_turn_done = False  # the failed handoff's TurnDone may still come: it is not a review
+        self._background: dict[str, list] = {}  # task_id -> [kind, description, last_tool], while the session runs
 
         self.view = ThreadView(theme, project.path, store.attachments_for_message)
         self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path,
@@ -118,6 +121,9 @@ class ThreadController(QObject):
         if self._session is not None:
             self._session.event.disconnect(self._on_event)
             self._session.close()
+        if self._background:  # the session's tasks ended with it
+            self._background.clear()
+            self.background_changed.emit(self.thread.id)
 
     @property
     def busy(self) -> bool:
@@ -168,6 +174,14 @@ class ThreadController(QObject):
         self._add("notice", "Waiting for brief translation…")
         self._set_status("working")
         self._brief_timer.start(self.brief_wait_ms)
+
+    def background(self) -> list[tuple[str, str, str, str | None]]:
+        """Running background tasks: (task_id, kind, description, last tool)."""
+        return [(tid, *info) for tid, info in self._background.items()]
+
+    def stop_background(self, task_id: str) -> None:
+        if self._session is not None and task_id in self._background:
+            self._session.stop_background(task_id)
 
     def _commands(self, agent: str | None) -> list[tuple[str, str]] | None:
         """'/' commands for this thread's composer; only Claude Code reports them."""
@@ -332,6 +346,21 @@ class ThreadController(QObject):
             job = f"out:{self.thread.id}:{m.id}"
             self._jobs[job] = m.id
             self._worker.submit(job, e.text_en, "en", "ru")
+        elif isinstance(e, BackgroundStarted):
+            self._background[e.task_id] = [e.kind, e.description, None]
+            self.background_changed.emit(self.thread.id)
+        elif isinstance(e, BackgroundProgress):
+            if e.task_id in self._background:  # unknown ids are ignored: never invent a task
+                self._background[e.task_id][1:] = [e.description or self._background[e.task_id][1], e.last_tool]
+                self.background_changed.emit(self.thread.id)
+        elif isinstance(e, BackgroundDone):
+            info = self._background.pop(e.task_id, None)
+            if info is not None:
+                mark, verb = _DONE_LINE.get(e.status, ("■", e.status))
+                kind = {"command": "Command", "subagent": "Subagent"}.get(
+                    info[0], info[0].replace("_", " ").capitalize())
+                self._add("tool", f"{mark} {kind} {verb}" + (f": {e.summary}" if e.summary else ""))
+                self.background_changed.emit(self.thread.id)
         elif isinstance(e, CommandsAvailable):
             self._store.set_commands(self.project.id, e.commands)
         elif isinstance(e, ToolUse):

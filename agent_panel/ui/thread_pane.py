@@ -1,6 +1,6 @@
 """One open thread on the right: header (agent, #id title, task status, Model / Effort, Done / Return / Split /
 Close) and the chat."""
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -50,6 +50,14 @@ class ThreadPane(QWidget):
         row.addWidget(icon)
         row.addWidget(self.title, 1)
         row.addWidget(self.status)
+        self.background_counter = QToolButton()
+        self.background_counter.setObjectName("BackgroundCounter")
+        self.background_counter.setToolTip("Background tasks of this thread: commands, subagents")
+        self.background_counter.clicked.connect(self.show_background)
+        self.background_list: QFrame | None = None
+        row.addWidget(self.background_counter)
+        controller.background_changed.connect(self._refresh_background)
+        self._refresh_background()
         thread = store.thread(self.thread_id)
         self.picker = ChoicePicker(restart_hint=True)
         self.picker.fill(thread.agent, Choice(thread.model, thread.effort),
@@ -111,6 +119,37 @@ class ThreadPane(QWidget):
     def ask_comment(self) -> str | None:
         text, ok = QInputDialog.getMultiLineText(self, "Return", "What should be fixed?")
         return text.strip() if ok and text.strip() else None
+
+    def _refresh_background(self, _thread_id: int = 0) -> None:
+        running = len(self.controller.background())
+        self.background_counter.setText(f"⚙ {running} running")
+        self.background_counter.setVisible(running > 0)
+        if self.background_list is not None and self.background_list.isVisible():
+            self.show_background()  # keep the open list in step
+
+    def show_background(self) -> None:
+        """A popup list under the counter: description, kind, last tool and Stop for each task."""
+        if self.background_list is not None:
+            self.background_list.close()
+            self.background_list.deleteLater()
+        tasks = self.controller.background()
+        if not tasks:
+            self.background_list = None
+            return
+        box = QFrame(self, Qt.Popup)
+        box.setObjectName("BackgroundList")
+        lay = QVBoxLayout(box)
+        for task_id, kind, description, last_tool in tasks:
+            line = QHBoxLayout()
+            line.addWidget(QLabel(" · ".join(x for x in (description, kind, last_tool) if x)), 1)
+            stop = QPushButton("Stop")
+            stop.setObjectName("BackgroundStopButton")
+            stop.clicked.connect(lambda _=False, t=task_id: self.controller.stop_background(t))
+            line.addWidget(stop)
+            lay.addLayout(line)
+        box.move(self.background_counter.mapToGlobal(self.background_counter.rect().bottomLeft()))
+        box.show()
+        self.background_list = box
 
     def ask_continue(self) -> str | None:
         """Master's addition for the new thread ('' = nothing), or None on Cancel."""

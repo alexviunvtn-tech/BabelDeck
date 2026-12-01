@@ -13,6 +13,7 @@ class FakeSession(AgentSession):
         super().__init__(thread_id, cwd, session_id)
         self.script, self.delay = script, delay
         self.sent, self.answers, self.stopped, self.closed = [], [], False, False
+        self.stopped_background = []
         self._release = threading.Event()
         self._queue = []
         self._lock = threading.Lock()
@@ -56,6 +57,9 @@ class FakeSession(AgentSession):
     def stop_turn(self):
         self.stopped = True
         self._release.set()
+
+    def stop_background(self, task_id):
+        self.stopped_background.append(task_id)
 
     def close(self):
         self.closed = True

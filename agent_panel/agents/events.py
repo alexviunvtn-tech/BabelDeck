@@ -41,6 +41,31 @@ class TurnDone:
 
 
 @dataclass(frozen=True)
+class BackgroundStarted:
+    """A background task of the agent: a command run in the background, a subagent, a monitor…"""
+    thread_id: int
+    task_id: str
+    kind: str  # command | subagent | the agent's own name for other kinds
+    description: str
+
+
+@dataclass(frozen=True)
+class BackgroundProgress:
+    thread_id: int
+    task_id: str
+    description: str
+    last_tool: str | None
+
+
+@dataclass(frozen=True)
+class BackgroundDone:
+    thread_id: int
+    task_id: str
+    status: str  # completed | failed | stopped
+    summary: str
+
+
+@dataclass(frozen=True)
 class CommandsAvailable:
     """The agent's '/' commands and skills: (name without '/', description)."""
     thread_id: int

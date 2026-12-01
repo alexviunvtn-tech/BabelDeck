@@ -247,3 +247,88 @@ def test_menu_continue_asks_and_calls_workspace(env, qtbot, monkeypatch):
     monkeypatch.setattr(p, "ask_continue", lambda: None)  # Cancel
     action.trigger()
     assert calls == [(t.id, "и тесты")]
+
+
+# ------------------------------------------------------------ background tasks
+
+from PySide6.QtWidgets import QToolButton  # noqa: E402
+
+from agent_panel.agents.events import BackgroundDone, BackgroundProgress, BackgroundStarted  # noqa: E402
+
+
+def _bg_pane(env, qtbot):
+    store, ws, ch, pane, sessions, script = env
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    qtbot.waitUntil(lambda: store.task_for_thread(t.id).status == "needs_review", timeout=3000)
+    return store, ws, t, p, sessions[0]
+
+
+def _counter(p):
+    return p.findChild(QToolButton, "BackgroundCounter")
+
+
+def test_counter_counts_and_hides(env, qtbot):
+    store, ws, t, p, s = _bg_pane(env, qtbot)
+    assert _counter(p).isHidden()
+    s.event.emit(BackgroundStarted(t.id, "b1", "command", "ping"))
+    s.event.emit(BackgroundStarted(t.id, "a1", "subagent", "List files"))
+    qtbot.waitUntil(lambda: _counter(p).text() == "⚙ 2 running" and not _counter(p).isHidden(), timeout=3000)
+    s.event.emit(BackgroundProgress(t.id, "a1", "List files", "Glob"))
+    s.event.emit(BackgroundDone(t.id, "a1", "completed", "3 files"))
+    qtbot.waitUntil(lambda: _counter(p).text() == "⚙ 1 running", timeout=3000)
+    s.event.emit(BackgroundDone(t.id, "b1", "stopped", ""))
+    qtbot.waitUntil(lambda: _counter(p).isHidden(), timeout=3000)
+    lines = [(m.role, m.text_en) for m in store.messages(t.id) if m.role == "tool"]
+    assert ("tool", "✓ Subagent finished: 3 files") in lines and ("tool", "■ Command stopped") in lines
+
+
+def test_failed_line(env, qtbot):
+    store, ws, t, p, s = _bg_pane(env, qtbot)
+    s.event.emit(BackgroundStarted(t.id, "r1", "remote_agent", "remote"))
+    s.event.emit(BackgroundDone(t.id, "r1", "failed", "timeout"))
+    qtbot.waitUntil(lambda: "✗ Remote agent failed: timeout" in [m.text_en for m in store.messages(t.id)],
+                    timeout=3000)
+
+
+def test_unknown_task_notification_ignored(env, qtbot):
+    store, ws, t, p, s = _bg_pane(env, qtbot)
+    before = len(store.messages(t.id))
+    s.event.emit(BackgroundProgress(t.id, "zz", "ghost", "Bash"))
+    s.event.emit(BackgroundDone(t.id, "zz", "completed", "ghost"))
+    qtbot.wait(100)
+    assert len(store.messages(t.id)) == before and _counter(p).isHidden()
+    assert ws.controller(t.id).background() == []
+
+
+def test_counter_survives_turn_done(env, qtbot):
+    store, ws, t, p, s = _bg_pane(env, qtbot)
+    s.event.emit(BackgroundStarted(t.id, "b1", "command", "ping"))
+    ws.controller(t.id)._send("more", "ещё", [])
+    qtbot.waitUntil(lambda: len([m for m in store.messages(t.id) if m.role == "agent"]) == 2, timeout=3000)
+    assert _counter(p).text() == "⚙ 1 running" and not _counter(p).isHidden()
+
+
+def test_background_list_and_stop(env, qtbot):
+    store, ws, t, p, s = _bg_pane(env, qtbot)
+    s.event.emit(BackgroundStarted(t.id, "a1", "subagent", "List files"))
+    s.event.emit(BackgroundProgress(t.id, "a1", "List files", "Glob"))
+    qtbot.waitUntil(lambda: not _counter(p).isHidden(), timeout=3000)
+    assert ws.controller(t.id).background() == [("a1", "subagent", "List files", "Glob")]
+    _counter(p).click()
+    lst = p.background_list
+    assert lst.objectName() == "BackgroundList" and lst.isVisible()
+    assert "List files" in lst.findChild(QLabel).text() and "Glob" in lst.findChild(QLabel).text()
+    lst.findChild(QPushButton, "BackgroundStopButton").click()
+    assert s.stopped_background == ["a1"]
+    lst.close()
+
+
+def test_counter_cleared_on_close(env, qtbot):
+    store, ws, t, p, s = _bg_pane(env, qtbot)
+    ctrl = ws.controller(t.id)
+    s.event.emit(BackgroundStarted(t.id, "b1", "command", "ping"))
+    qtbot.waitUntil(lambda: not _counter(p).isHidden(), timeout=3000)
+    ctrl.close()
+    assert ctrl.background() == [] and _counter(p).isHidden()

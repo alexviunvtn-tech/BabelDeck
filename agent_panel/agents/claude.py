@@ -8,8 +8,9 @@ import claude_agent_sdk as sdk
 
 from .base import AgentSession, Decision
 from .models import Choice
-from .events import (AgentFailed, AgentText, CommandsAvailable, Notice, PermissionAsked, SessionStarted, ToolUse,
-                     TurnDone, commands_from_server_info, tool_summary)
+from .events import (AgentFailed, AgentText, BackgroundDone, BackgroundProgress, BackgroundStarted, CommandsAvailable,
+                     Notice, PermissionAsked, SessionStarted, ToolUse, TurnDone, commands_from_server_info,
+                     tool_summary)
 
 SYSTEM_APPEND = (
     "Always respond in English. The user reads your replies through a local translator, so write every reply "
@@ -17,9 +18,22 @@ SYSTEM_APPEND = (
     "Ask questions in plain text."
 )
 DISALLOWED = ["AskUserQuestion", "ExitPlanMode"]
+TASK_KINDS = {"local_bash": "command", "local_agent": "subagent"}
+TASK_DONE = {"completed": "completed", "failed": "failed", "stopped": "stopped", "killed": "stopped"}
 
 
 def claude_message_to_events(thread_id: int, msg) -> list:
+    # background tasks first: their messages are SystemMessage subclasses
+    if isinstance(msg, sdk.TaskStartedMessage):
+        kind = TASK_KINDS.get(msg.task_type or "", msg.task_type or "task")
+        return [BackgroundStarted(thread_id, msg.task_id, kind, msg.description)]
+    if isinstance(msg, sdk.TaskProgressMessage):
+        return [BackgroundProgress(thread_id, msg.task_id, msg.description, msg.last_tool_name)]
+    if isinstance(msg, sdk.TaskNotificationMessage):
+        return [BackgroundDone(thread_id, msg.task_id, TASK_DONE.get(msg.status, msg.status), msg.summary or "")]
+    if isinstance(msg, sdk.TaskUpdatedMessage):  # a stopped task may report only here (SDK docs)
+        status = msg.status or (msg.patch or {}).get("status")
+        return [BackgroundDone(thread_id, msg.task_id, TASK_DONE[status], "")] if status in TASK_DONE else []
     if isinstance(msg, sdk.SystemMessage):
         sid = msg.data.get("session_id") if msg.subtype == "init" else None
         return [SessionStarted(thread_id, sid)] if sid else []
@@ -60,6 +74,7 @@ class ClaudeSession(AgentSession):
         self._ev_loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._turn_lock: asyncio.Lock | None = None
+        self._idle_reader: asyncio.Task | None = None  # reads between turns: background tasks report then
 
     # ------------------------------------------------------------ public, called from the Qt thread
 
@@ -76,6 +91,9 @@ class ClaudeSession(AgentSession):
 
     def answer_permission(self, request_id: str, decision: Decision) -> None:
         self._loop().call_soon_threadsafe(self._resolve, request_id, decision)
+
+    def stop_background(self, task_id: str) -> None:
+        asyncio.run_coroutine_threadsafe(self._stop_task(task_id), self._loop())
 
     def stop_turn(self) -> None:
         if self._busy:
@@ -116,6 +134,7 @@ class ClaudeSession(AgentSession):
         if self._turn_lock is None:
             self._turn_lock = asyncio.Lock()  # FIFO: queued messages run in send order
         async with self._turn_lock:
+            await self._stop_idle_reader()
             self._stopping = False
             finished = False
             with self._count_lock:
@@ -150,6 +169,41 @@ class ClaudeSession(AgentSession):
             finally:
                 if not finished:
                     self._finish_turn()
+                if self._client is not None:
+                    self._idle_reader = asyncio.ensure_future(self._read_idle(self._client))
+
+    async def _read_idle(self, client) -> None:
+        """Between turns: background tasks finish, the agent may answer them on its own. Cancelled when a turn
+        starts; unread messages stay in the client for that turn."""
+        try:
+            async for msg in client.receive_messages():
+                for e in claude_message_to_events(self.thread_id, msg):
+                    if isinstance(e, SessionStarted):
+                        self.session_id = e.session_id
+                    if isinstance(e, AgentText):
+                        e = AgentText(e.thread_id, e.text_en, self.turn_choice)
+                    self.event.emit(e)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass  # the client broke or ended: the next turn reconnects or reports it
+
+    async def _stop_idle_reader(self) -> None:
+        reader, self._idle_reader = self._idle_reader, None
+        if reader is not None and not reader.done():
+            reader.cancel()
+            try:
+                await reader
+            except asyncio.CancelledError:
+                pass
+
+    async def _stop_task(self, task_id: str) -> None:
+        try:
+            if self._client is None:
+                raise RuntimeError("no session")
+            await self._client.stop_task(task_id)
+        except Exception as e:
+            self.event.emit(Notice(self.thread_id, f"Stop failed: {e}"))
 
     async def _emit_commands(self, client) -> None:
         try:
@@ -203,6 +257,7 @@ class ClaudeSession(AgentSession):
                 self.event.emit(Notice(self.thread_id, f"Stop failed: {e}"))
 
     async def _drop_client(self) -> None:
+        await self._stop_idle_reader()
         client, self._client = self._client, None
         if client is not None:
             try:
