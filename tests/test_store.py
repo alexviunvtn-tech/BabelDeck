@@ -1,38 +1,55 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from agent_panel.store import Store
 
 
-def test_channel_chat_message_roundtrip(tmp_path):
+def _proj(s, name="a"):
+    return s.add_project(name, Path(f"E:/{name}"))
+
+
+def _chat(s, project=None, title="General"):
+    return s.add_chat((project or _proj(s)).id, title)
+
+
+def _thread(s, chat=None, title="t", agent="claude", **kw):
+    return s.add_thread((chat or _chat(s)).id, title, agent, **kw)
+
+
+def test_project_chat_thread_message_roundtrip(tmp_path):
     s = Store(tmp_path / "p.db")
-    ch = s.add_channel("game", Path("E:/Game"))
-    chat = s.add_chat(ch.id, "chat 1", "claude")
-    m = s.add_message(chat.id, "user", text_ru="привет", text_en="hi")
+    p = s.add_project("game", Path("E:/Game"))
+    c = s.add_chat(p.id, "Design doc")
+    t = s.add_thread(c.id, "thread 1", "claude")
+    m = s.add_message(t.id, "user", text_ru="привет", text_en="hi")
     s.update_message(m.id, tokens_in=10, tokens_out=20)
 
     s2 = Store(tmp_path / "p.db")  # reopen: data is on disk
-    assert [c.name for c in s2.channels()] == ["game"]
-    assert [c.title for c in s2.chats(ch.id)] == ["chat 1"]
-    [got] = s2.messages(chat.id)
-    assert (got.role, got.text_ru, got.text_en, got.tokens_in, got.tokens_out) == ("user", "привет", "hi", 10, 20)
+    assert [x.name for x in s2.projects()] == ["game"]
+    assert [x.title for x in s2.chats(p.id)] == ["Design doc"]
+    assert [x.title for x in s2.threads(c.id)] == ["thread 1"]
+    [got] = s2.messages(t.id)
+    assert (got.thread_id, got.role, got.text_ru, got.text_en, got.tokens_in, got.tokens_out) == (
+        t.id, "user", "привет", "hi", 10, 20)
     assert got.created_at
 
 
 def test_messages_keep_order(tmp_path):
     s = Store(tmp_path / "p.db")
-    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "agy")
+    t = _thread(s, agent="agy")
     for i in range(5):
-        s.add_message(chat.id, "agent", text_en=str(i))
-    assert [m.text_en for m in s.messages(chat.id)] == ["0", "1", "2", "3", "4"]
+        s.add_message(t.id, "agent", text_en=str(i))
+    assert [m.text_en for m in s.messages(t.id)] == ["0", "1", "2", "3", "4"]
 
 
 def test_session_id_persisted(tmp_path):
     s = Store(tmp_path / "p.db")
-    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "claude")
-    assert chat.agent_session_id is None
-    s.set_session_id(chat.id, "abc-123")
-    assert Store(tmp_path / "p.db").chat(chat.id).agent_session_id == "abc-123"
+    t = _thread(s)
+    assert t.agent_session_id is None
+    s.set_session_id(t.id, "abc-123")
+    assert Store(tmp_path / "p.db").thread(t.id).agent_session_id == "abc-123"
 
 
 def test_settings_default_and_set(tmp_path):
@@ -46,16 +63,371 @@ def test_settings_default_and_set(tmp_path):
 def test_cyrillic_and_spaces_in_path(tmp_path):
     s = Store(tmp_path / "p.db")
     p = Path(r"E:\Проекты\My Game")
-    s.add_channel("рус", p)
-    assert Store(tmp_path / "p.db").channels()[0].path == p
+    s.add_project("рус", p)
+    assert Store(tmp_path / "p.db").projects()[0].path == p
 
 
 def test_read_one_message(tmp_path):
     s = Store(tmp_path / "p.db")
-    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "claude")
-    m = s.add_message(chat.id, "agent", text_en="hi")
+    m = s.add_message(_thread(s).id, "agent", text_en="hi")
     s.update_message(m.id, text_ru="привет")
     assert s.message(m.id).text_ru == "привет"
+
+
+def test_fresh_db_is_v4(tmp_path):
+    s = Store(tmp_path / "p.db")
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert not list(tmp_path.glob("*.bak"))
+
+
+def test_agent_lives_on_thread(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s, "g")
+    c = s.add_chat(p.id, "General")
+    a = s.add_thread(c.id, "a", "claude")
+    b = s.add_thread(c.id, "b", "agy")
+    assert (s.thread(a.id).agent, s.thread(b.id).agent) == ("claude", "agy")
+    assert s.thread(a.id).chat_id == c.id and s.chat(c.id).project_id == p.id
+    assert s.project_of_thread(a.id).name == "g" and s.project_of_chat(c.id).id == p.id
+
+
+def test_archived_hidden_by_default(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b = _proj(s, "a"), _proj(s, "b")
+    s.set_project_archived(b.id, True)
+    assert [x.name for x in s.projects()] == ["a"]
+    assert [x.name for x in s.projects(include_archived=True)] == ["a", "b"]
+    assert s.project(b.id).archived is True
+    c = s.add_chat(a.id, "General")
+    t1 = s.add_thread(c.id, "t1", "claude")
+    s.add_thread(c.id, "t2", "claude")
+    s.set_thread_archived(t1.id, True)
+    assert [x.title for x in s.threads(c.id)] == ["t2"]
+    assert [x.title for x in s.threads(c.id, include_archived=True)] == ["t1", "t2"]
+    s.set_project_archived(b.id, False)
+    assert len(s.projects()) == 2
+
+
+def test_rename_project_chat_thread(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    c = s.add_chat(p.id, "c")
+    t = s.add_thread(c.id, "t", "claude")
+    s.rename_project(p.id, "b")
+    s.rename_chat(c.id, "d")
+    s.rename_thread(t.id, "u")
+    assert (s.project(p.id).name, s.chat(c.id).title, s.thread(t.id).title) == ("b", "d", "u")
+
+
+def test_delete_thread_removes_messages_task_feed(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    t1, t2 = s.add_thread(c.id, "1", "claude"), s.add_thread(c.id, "2", "agy")
+    s.add_message(t1.id, "user", text_en="x")
+    s.add_task(c.id, "a", "claude", t1.id)
+    s.add_task(c.id, "b", "agy", t2.id)
+    s.add_feed(c.id, "order", thread_id=t1.id)
+    s.add_feed(c.id, "note")
+    s.delete_thread(t1.id)
+    assert [x.id for x in s.threads(c.id, include_archived=True)] == [t2.id]
+    assert s.messages(t1.id) == []
+    assert [t.title for t in s.tasks()] == ["b"]
+    assert [f.kind for f in s.feed(c.id)] == ["note"]
+
+
+def test_reply_count(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    for role in ("user", "agent", "tool", "agent", "notice"):
+        s.add_message(t.id, role, text_en="x")
+    assert s.reply_count(t.id) == 2
+
+
+def test_thread_choice_roundtrip(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    assert (t.model, t.effort) == (None, None)
+    s.set_thread_choice(t.id, "sonnet", "low")
+    assert (Store(tmp_path / "p.db").thread(t.id).model, s.thread(t.id).effort) == ("sonnet", "low")
+    s.set_thread_choice(t.id, None, None)
+    assert (s.thread(t.id).model, s.thread(t.id).effort) == (None, None)
+    assert _thread(s, model="opus", effort="high").model == "opus"
+
+
+def test_message_remembers_choice(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    a = s.add_message(t.id, "agent", text_en="hi", model="opus", effort="high")
+    b = s.add_message(t.id, "agent", text_en="hey")
+    s.update_message(b.id, model="sonnet", effort=None)
+    got = {m.id: (m.model, m.effort) for m in s.messages(t.id)}
+    assert got == {a.id: ("opus", "high"), b.id: ("sonnet", None)}
+
+
+# ------------------------------------------------------------ tasks, feed, briefs, bookmarks
+
+
+def test_task_lifecycle_fields(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = s.add_task(_chat(s).id, "fix wheel")
+    assert (t.status, t.agent, t.thread_id, t.note) == ("todo", None, None, None)
+    s._q("UPDATE tasks SET updated_at = '2000-01-01 00:00:00' WHERE id = ?", (t.id,))
+    s.update_task(t.id, status="needs_review", note="boom")
+    got = s.task(t.id)
+    assert (got.status, got.note) == ("needs_review", "boom")
+    assert got.updated_at > "2000-01-01 00:00:00"
+
+
+def test_task_for_thread(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    th = s.add_thread(c.id, "t", "claude")
+    assert s.task_for_thread(th.id) is None
+    t = s.add_task(c.id, "x", agent="claude", thread_id=th.id, status="working")
+    assert s.task_for_thread(th.id).id == t.id
+
+
+def test_tasks_filter_by_status_across_projects(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b, arch = _chat(s, _proj(s, "a")), _chat(s, _proj(s, "b")), _chat(s, _proj(s, "c"))
+    s.add_task(a.id, "1", status="needs_review")
+    s.add_task(b.id, "2", status="needs_review")
+    s.add_task(b.id, "3", status="done")
+    s.add_task(arch.id, "4", status="needs_review")
+    s.set_project_archived(arch.project_id, True)
+    assert [t.title for t in s.tasks(status="needs_review")] == ["1", "2"]
+    assert [t.title for t in s.tasks(chat_id=b.id)] == ["2", "3"]
+    assert [t.title for t in s.tasks(chat_id=b.id, status="done")] == ["3"]
+
+
+def test_tasks_by_chat_and_project(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p, other = _proj(s, "p"), _proj(s, "o")
+    c1, c2, c3 = s.add_chat(p.id, "Roadmap"), s.add_chat(p.id, "Phase 1"), s.add_chat(other.id, "General")
+    s.add_task(c1.id, "r")
+    s.add_task(c2.id, "f")
+    s.add_task(c3.id, "x")
+    assert [t.title for t in s.tasks(chat_id=c2.id)] == ["f"]
+    assert [t.title for t in s.tasks(project_id=p.id)] == ["r", "f"]
+    assert [t.chat_id for t in s.tasks(project_id=p.id)] == [c1.id, c2.id]
+
+
+def test_update_task_rejects_unknown_field(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = s.add_task(_chat(s).id, "x")
+    with pytest.raises(ValueError):
+        s.update_task(t.id, chat_id=5)
+    s.delete_task(t.id)
+    assert s.tasks() == []
+
+
+def test_feed_order_and_update(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    th = s.add_thread(c.id, "t", "claude")
+    n = s.add_feed(c.id, "note", text_ru="заметка")
+    o = s.add_feed(c.id, "order", thread_id=th.id, text_ru="почини", text_en="fix")
+    s.update_feed(o.id, text_ru="почини!")
+    with pytest.raises(ValueError):
+        s.update_feed(o.id, kind="note")
+    items = s.feed(c.id)
+    assert [(i.id, i.chat_id, i.kind, i.thread_id, i.text_ru) for i in items] == [
+        (n.id, c.id, "note", None, "заметка"), (o.id, c.id, "order", th.id, "почини!")]
+    assert items[0].created_at
+
+
+def test_project_brief_stale_after_edit(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    s.set_project_brief(p.id, "цели")
+    s.set_project_brief_en(p.id, "goals", "цели")
+    x = s.project(p.id)
+    assert (x.brief_ru, x.brief_en, x.brief_en_of) == ("цели", "goals", "цели")
+    s.set_project_brief(p.id, "новые цели")
+    x = s.project(p.id)
+    assert x.brief_en == "goals" and x.brief_en_of != x.brief_ru
+
+
+def test_chat_brief_stale_after_edit(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    assert (c.brief_ru, c.brief_en, c.brief_en_of) == ("", None, None)
+    s.set_chat_brief(c.id, "фаза 1")
+    s.set_chat_brief_en(c.id, "phase 1", "фаза 1")
+    x = s.chat(c.id)
+    assert (x.brief_ru, x.brief_en, x.brief_en_of) == ("фаза 1", "phase 1", "фаза 1")
+    s.set_chat_brief(c.id, "фаза 2")
+    x = s.chat(c.id)
+    assert x.brief_en == "phase 1" and x.brief_en_of != x.brief_ru
+    assert s.project(c.project_id).brief_ru == ""  # the project brief is separate
+
+
+def test_chat_crud_and_archive(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    a, b = s.add_chat(p.id, "Design doc"), s.add_chat(p.id, "Roadmap")
+    assert (a.project_id, a.title, a.archived) == (p.id, "Design doc", False)
+    assert [c.title for c in s.chats(p.id)] == ["Design doc", "Roadmap"]
+    s.rename_chat(b.id, "Roadmap v2")
+    s.set_chat_archived(a.id, True)
+    assert [c.title for c in s.chats(p.id)] == ["Roadmap v2"]
+    assert [c.title for c in s.chats(p.id, include_archived=True)] == ["Design doc", "Roadmap v2"]
+    assert s.chat(a.id).archived is True
+    assert s.chat_exists(a.id) and not s.chat_exists(999)
+
+
+def test_delete_chat_removes_its_threads_tasks_feed_only(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    a, b = s.add_chat(p.id, "a"), s.add_chat(p.id, "b")
+    ta, tb = s.add_thread(a.id, "ta", "claude"), s.add_thread(b.id, "tb", "agy")
+    ma = s.add_message(ta.id, "user", text_en="x")
+    s.add_message(tb.id, "user", text_en="y")
+    s.add_task(a.id, "task a", thread_id=ta.id)
+    s.add_task(b.id, "task b", thread_id=tb.id)
+    fa = s.add_feed(a.id, "note", text_ru="a")
+    s.add_feed(b.id, "note", text_ru="b")
+    s.add_attachment(p.id, "x.png", "x.png", "image", message_id=ma.id)
+    s.add_attachment(p.id, "y.txt", "y.txt", "file", feed_id=fa.id)
+    s.add_bookmark(p.id, "docs", "E:/docs")
+    s.delete_chat(a.id)
+    assert [c.title for c in s.chats(p.id, include_archived=True)] == ["b"]
+    assert not s.thread_exists(ta.id) and s.messages(ta.id) == []
+    assert [t.title for t in s.tasks()] == ["task b"]
+    assert s.feed(a.id) == [] and [f.text_ru for f in s.feed(b.id)] == ["b"]
+    assert s.attachments_for_message(ma.id) == [] and s.attachments_for_feed(fa.id) == []
+    assert [m.text_en for m in s.messages(tb.id)] == ["y"]
+    assert len(s.bookmarks(p.id)) == 1 and s.project_exists(p.id)
+
+
+def test_delete_project_removes_chats(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b = _proj(s, "a"), _proj(s, "b")
+    for p in (a, b):
+        c = s.add_chat(p.id, "General")
+        t = s.add_thread(c.id, "t", "claude")
+        m = s.add_message(t.id, "user", text_en=p.name)
+        s.add_task(c.id, "t", thread_id=t.id)
+        s.add_feed(c.id, "note")
+        s.add_bookmark(p.id, "docs", "E:/docs")
+        s.add_attachment(p.id, "f.txt", "f.txt", "file", message_id=m.id)
+    [ca] = s.chats(a.id)
+    [ta] = s.threads(ca.id)
+    s.delete_project(a.id)
+    assert [p.name for p in s.projects(include_archived=True)] == ["b"]
+    assert s.chats(a.id, include_archived=True) == [] and not s.chat_exists(ca.id)
+    assert s.messages(ta.id) == [] and s.bookmarks(a.id) == [] and not s.has_attachments(a.id)
+    [cb] = s.chats(b.id)
+    assert [t.chat_id for t in s.tasks()] == [cb.id]
+    assert len(s.feed(cb.id)) == 1 and len(s.bookmarks(b.id)) == 1 and s.has_attachments(b.id)
+
+
+def test_bookmarks_crud(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    b1 = s.add_bookmark(p.id, "repo", "https://example.com")
+    b2 = s.add_bookmark(p.id, "folder", "E:/Game")
+    assert [(b.project_id, b.title, b.target) for b in s.bookmarks(p.id)] == [
+        (p.id, "repo", "https://example.com"), (p.id, "folder", "E:/Game")]
+    s.delete_bookmark(b1.id)
+    assert [b.id for b in s.bookmarks(p.id)] == [b2.id]
+
+
+def test_attachments_link_to_message_and_feed(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    t = s.add_thread(c.id, "t", "claude")
+    m = s.add_message(t.id, "user", text_en="look")
+    f = s.add_feed(c.id, "note", text_ru="смотри")
+    assert not s.has_attachments(c.project_id)
+    a = s.add_attachment(c.project_id, ".babeldeck/attachments/20261201-110512_wheel.png", "wheel.png", "image",
+                         message_id=m.id)
+    b = s.add_attachment(c.project_id, "Source/Wheel.as", "Wheel.as", "file", feed_id=f.id)
+    assert (a.project_id, a.path_rel, a.name, a.kind, a.message_id, a.feed_id) == (
+        c.project_id, ".babeldeck/attachments/20261201-110512_wheel.png", "wheel.png", "image", m.id, None)
+    assert s.attachments_for_message(m.id) == [a]
+    assert s.attachments_for_feed(f.id) == [b]
+    assert s.has_attachments(c.project_id)
+    with pytest.raises(sqlite3.IntegrityError):
+        s.add_attachment(c.project_id, "x", "x", "folder")
+
+
+# ------------------------------------------------------------ search
+
+
+def test_search_cyrillic_case_insensitive(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    m = s.add_message(t.id, "user", text_ru="почини колесо", text_en="fix the wheel")
+    [hit] = s.search("Колесо")
+    assert (hit.kind, hit.thread_id, hit.item_id) == ("message", t.id, m.id)
+
+
+def test_search_special_chars_literal(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    s.add_feed(c.id, "note", text_ru="прогресс 1000")
+    pct = s.add_feed(c.id, "note", text_ru="готово на 100%")
+    s.add_task(c.id, "rename snakeXcase")
+    snake = s.add_task(c.id, "rename snake_case")
+    assert [(h.kind, h.item_id) for h in s.search("100%")] == [("feed", pct.id)]
+    assert [(h.kind, h.item_id) for h in s.search("snake_case")] == [("task", snake.id)]
+
+
+def test_search_both_languages(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    c = s.add_chat(p.id, "General")
+    t = s.add_thread(c.id, "t", "claude")
+    s.add_message(t.id, "agent", text_ru="готово", text_en="Wheel fixed")
+    s.set_project_brief(p.id, "Цели: колесо")
+    assert [h.kind for h in s.search("wheel")] == ["message"]
+    [brief] = s.search("цели")
+    assert (brief.kind, brief.project_id, brief.chat_id, brief.thread_id) == ("brief", p.id, None, None)
+
+
+def test_search_finds_chat_brief_with_ids(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    c = s.add_chat(p.id, "Phase 1")
+    t = s.add_thread(c.id, "t", "claude")
+    m = s.add_message(t.id, "agent", text_en="gearbox done")
+    f = s.add_feed(c.id, "order", thread_id=t.id, text_ru="коробка передач")
+    s.set_chat_brief(c.id, "Фаза 1: коробка передач")
+    hits = {h.kind: h for h in s.search("коробка")}
+    assert (hits["brief"].project_id, hits["brief"].chat_id, hits["brief"].thread_id, hits["brief"].item_id) == (
+        p.id, c.id, None, c.id)
+    assert (hits["feed"].project_id, hits["feed"].chat_id, hits["feed"].thread_id, hits["feed"].item_id) == (
+        p.id, c.id, t.id, f.id)
+    [msg] = s.search("gearbox")
+    assert (msg.project_id, msg.chat_id, msg.thread_id, msg.item_id) == (p.id, c.id, t.id, m.id)
+
+
+def test_search_skips_archived_projects(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a, b = _proj(s, "a"), _proj(s, "b")
+    for p in (a, b):
+        s.add_message(_thread(s, _chat(s, p)).id, "user", text_ru="колесо")
+    s.set_project_archived(b.id, True)
+    assert [h.project_id for h in s.search("колесо")] == [a.id]
+
+
+def test_search_newest_first_and_limit(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    ids = [s.add_message(t.id, "user", text_ru=f"колесо {i}").id for i in range(3)]
+    assert [h.item_id for h in s.search("колесо")] == ids[::-1]
+    assert len(s.search("колесо", limit=2)) == 2
+
+
+def test_snippet_contains_match(tmp_path):
+    s = Store(tmp_path / "p.db")
+    s.add_message(_thread(s).id, "agent", text_en="a" * 500 + " NEEDLE " + "b" * 500)
+    [hit] = s.search("needle")
+    assert "NEEDLE" in hit.snippet and len(hit.snippet) <= 120
+
+
+# ------------------------------------------------------------ migrations
 
 
 def _make_v1(db: Path) -> None:
@@ -76,279 +448,6 @@ def _make_v1(db: Path) -> None:
     """)
     con.commit()
     con.close()
-
-
-def test_migration_from_v1_drops_channels_keeps_settings(tmp_path):
-    db = tmp_path / "panel.db"
-    _make_v1(db)
-    s = Store(db)
-    assert s.channels() == []
-    assert s.get_setting("theme", "default") == "neon"
-    assert (tmp_path / "panel.db.v1.bak").exists()
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
-    ch = s.add_channel("new", Path("E:/New"))  # v2 tables work after migration
-    assert s.add_chat(ch.id, "t", "agy").agent == "agy"
-    bak = sqlite3.connect(tmp_path / "panel.db.v1.bak")
-    assert bak.execute("SELECT name FROM channels").fetchall() == [("old",)]  # the backup keeps the old data
-    bak.close()
-
-
-def test_fresh_db_is_v3(tmp_path):
-    s = Store(tmp_path / "p.db")
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
-    assert not (tmp_path / "p.db.v1.bak").exists()
-
-
-def test_agent_lives_on_chat(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = s.add_channel("g", Path("E:/G"))
-    a = s.add_chat(ch.id, "a", "claude")
-    b = s.add_chat(ch.id, "b", "agy")
-    assert (s.chat(a.id).agent, s.chat(b.id).agent) == ("claude", "agy")
-    assert s.chat(a.id).channel_id == ch.id and s.channel(ch.id).name == "g"
-
-
-def test_archived_hidden_by_default(tmp_path):
-    s = Store(tmp_path / "p.db")
-    a = s.add_channel("a", Path("E:/A"))
-    b = s.add_channel("b", Path("E:/B"))
-    s.set_channel_archived(b.id, True)
-    assert [c.name for c in s.channels()] == ["a"]
-    assert [c.name for c in s.channels(include_archived=True)] == ["a", "b"]
-    assert s.channel(b.id).archived is True
-    t1 = s.add_chat(a.id, "t1", "claude")
-    s.add_chat(a.id, "t2", "claude")
-    s.set_chat_archived(t1.id, True)
-    assert [c.title for c in s.chats(a.id)] == ["t2"]
-    assert [c.title for c in s.chats(a.id, include_archived=True)] == ["t1", "t2"]
-    s.set_channel_archived(b.id, False)
-    assert len(s.channels()) == 2
-
-
-def test_rename_channel_and_chat(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = s.add_channel("a", Path("E:/A"))
-    t = s.add_chat(ch.id, "t", "claude")
-    s.rename_channel(ch.id, "b")
-    s.rename_chat(t.id, "u")
-    assert (s.channel(ch.id).name, s.chat(t.id).title) == ("b", "u")
-
-
-def test_delete_channel_removes_its_chats_and_messages(tmp_path):
-    s = Store(tmp_path / "p.db")
-    a = s.add_channel("a", Path("E:/A"))
-    b = s.add_channel("b", Path("E:/B"))
-    ta = s.add_chat(a.id, "ta", "claude")
-    tb = s.add_chat(b.id, "tb", "agy")
-    s.add_message(ta.id, "user", text_en="x")
-    s.add_message(tb.id, "user", text_en="y")
-    s.delete_channel(a.id)
-    assert [c.name for c in s.channels(include_archived=True)] == ["b"]
-    assert s.chats(a.id, include_archived=True) == []
-    assert s.messages(ta.id) == []
-    assert [m.text_en for m in s.messages(tb.id)] == ["y"]
-
-
-def test_delete_chat_removes_messages(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = s.add_channel("a", Path("E:/A"))
-    t1, t2 = s.add_chat(ch.id, "1", "claude"), s.add_chat(ch.id, "2", "claude")
-    s.add_message(t1.id, "user", text_en="x")
-    s.delete_chat(t1.id)
-    assert [c.id for c in s.chats(ch.id, include_archived=True)] == [t2.id]
-    assert s.messages(t1.id) == []
-
-
-def test_reply_count(tmp_path):
-    s = Store(tmp_path / "p.db")
-    t = s.add_chat(s.add_channel("a", Path("E:/A")).id, "t", "claude")
-    for role in ("user", "agent", "tool", "agent", "notice"):
-        s.add_message(t.id, role, text_en="x")
-    assert s.reply_count(t.id) == 2
-
-
-# ------------------------------------------------------------ A2: tasks, feed, brief, bookmarks
-
-import pytest
-
-
-def _ch(s, name="a"):
-    return s.add_channel(name, Path(f"E:/{name}"))
-
-
-def test_task_lifecycle_fields(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    t = s.add_task(ch.id, "fix wheel")
-    assert (t.status, t.agent, t.chat_id, t.note) == ("todo", None, None, None)
-    s._q("UPDATE tasks SET updated_at = '2000-01-01 00:00:00' WHERE id = ?", (t.id,))
-    s.update_task(t.id, status="needs_review", note="boom")
-    got = s.task(t.id)
-    assert (got.status, got.note) == ("needs_review", "boom")
-    assert got.updated_at > "2000-01-01 00:00:00"
-
-
-def test_task_for_chat(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    chat = s.add_chat(ch.id, "t", "claude")
-    assert s.task_for_chat(chat.id) is None
-    t = s.add_task(ch.id, "x", agent="claude", chat_id=chat.id, status="working")
-    assert s.task_for_chat(chat.id).id == t.id
-
-
-def test_tasks_filter_by_status_across_channels(tmp_path):
-    s = Store(tmp_path / "p.db")
-    a, b, arch = _ch(s, "a"), _ch(s, "b"), _ch(s, "c")
-    s.add_task(a.id, "1", status="needs_review")
-    s.add_task(b.id, "2", status="needs_review")
-    s.add_task(b.id, "3", status="done")
-    s.add_task(arch.id, "4", status="needs_review")
-    s.set_channel_archived(arch.id, True)
-    assert [t.title for t in s.tasks(status="needs_review")] == ["1", "2"]
-    assert [t.title for t in s.tasks(b.id)] == ["2", "3"]
-    assert [t.title for t in s.tasks(b.id, "done")] == ["3"]
-
-
-def test_update_task_rejects_unknown_field(tmp_path):
-    s = Store(tmp_path / "p.db")
-    t = s.add_task(_ch(s).id, "x")
-    with pytest.raises(ValueError):
-        s.update_task(t.id, channel_id=5)
-    s.delete_task(t.id)
-    assert s.tasks() == []
-
-
-def test_feed_order_and_update(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    chat = s.add_chat(ch.id, "t", "claude")
-    n = s.add_feed(ch.id, "note", text_ru="заметка")
-    o = s.add_feed(ch.id, "order", chat_id=chat.id, text_ru="почини", text_en="fix")
-    s.update_feed(o.id, text_ru="почини!")
-    with pytest.raises(ValueError):
-        s.update_feed(o.id, kind="note")
-    items = s.feed(ch.id)
-    assert [(i.id, i.kind, i.chat_id, i.text_ru) for i in items] == [(n.id, "note", None, "заметка"),
-                                                                     (o.id, "order", chat.id, "почини!")]
-    assert items[0].created_at
-
-
-def test_brief_translation_is_stale_after_edit(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    s.set_brief(ch.id, "цели")
-    s.set_brief_en(ch.id, "goals", "цели")
-    c = s.channel(ch.id)
-    assert (c.brief_ru, c.brief_en, c.brief_en_of) == ("цели", "goals", "цели")
-    s.set_brief(ch.id, "новые цели")
-    c = s.channel(ch.id)
-    assert c.brief_en == "goals" and c.brief_en_of != c.brief_ru
-
-
-def test_delete_chat_removes_task_and_feed(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    t1, t2 = s.add_chat(ch.id, "1", "claude"), s.add_chat(ch.id, "2", "agy")
-    s.add_task(ch.id, "a", "claude", t1.id)
-    s.add_task(ch.id, "b", "agy", t2.id)
-    s.add_feed(ch.id, "order", chat_id=t1.id)
-    s.add_feed(ch.id, "note")
-    s.delete_chat(t1.id)
-    assert [t.title for t in s.tasks()] == ["b"]
-    assert [f.kind for f in s.feed(ch.id)] == ["note"]
-
-
-def test_delete_channel_removes_tasks_feed_bookmarks(tmp_path):
-    s = Store(tmp_path / "p.db")
-    a, b = _ch(s, "a"), _ch(s, "b")
-    for ch in (a, b):
-        s.add_task(ch.id, "t")
-        s.add_feed(ch.id, "note")
-        s.add_bookmark(ch.id, "docs", "E:/docs")
-    s.delete_channel(a.id)
-    assert [t.channel_id for t in s.tasks()] == [b.id]
-    assert s.feed(a.id) == [] and s.bookmarks(a.id) == []
-    assert len(s.feed(b.id)) == 1 and len(s.bookmarks(b.id)) == 1
-
-
-def test_bookmarks_crud(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    b1 = s.add_bookmark(ch.id, "repo", "https://example.com")
-    b2 = s.add_bookmark(ch.id, "folder", "E:/Game")
-    assert [(b.title, b.target) for b in s.bookmarks(ch.id)] == [("repo", "https://example.com"), ("folder", "E:/Game")]
-    s.delete_bookmark(b1.id)
-    assert [b.id for b in s.bookmarks(ch.id)] == [b2.id]
-
-
-# ------------------------------------------------------------ A3: search
-
-
-def test_search_cyrillic_case_insensitive(tmp_path):
-    s = Store(tmp_path / "p.db")
-    t = s.add_chat(_ch(s).id, "t", "claude")
-    m = s.add_message(t.id, "user", text_ru="почини колесо", text_en="fix the wheel")
-    [hit] = s.search("Колесо")
-    assert (hit.kind, hit.chat_id, hit.item_id) == ("message", t.id, m.id)
-
-
-def test_search_special_chars_literal(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    s.add_feed(ch.id, "note", text_ru="прогресс 1000")
-    pct = s.add_feed(ch.id, "note", text_ru="готово на 100%")
-    s.add_task(ch.id, "rename snakeXcase")
-    snake = s.add_task(ch.id, "rename snake_case")
-    assert [(h.kind, h.item_id) for h in s.search("100%")] == [("feed", pct.id)]
-    assert [(h.kind, h.item_id) for h in s.search("snake_case")] == [("task", snake.id)]
-
-
-def test_search_both_languages(tmp_path):
-    s = Store(tmp_path / "p.db")
-    ch = _ch(s)
-    t = s.add_chat(ch.id, "t", "claude")
-    s.add_message(t.id, "agent", text_ru="готово", text_en="Wheel fixed")
-    s.set_brief(ch.id, "Цели: колесо")
-    assert [h.kind for h in s.search("wheel")] == ["message"]
-    [brief] = s.search("цели")
-    assert (brief.kind, brief.channel_id, brief.chat_id) == ("brief", ch.id, None)
-
-
-def test_search_skips_archived_channels(tmp_path):
-    s = Store(tmp_path / "p.db")
-    a, b = _ch(s, "a"), _ch(s, "b")
-    for ch in (a, b):
-        s.add_message(s.add_chat(ch.id, "t", "claude").id, "user", text_ru="колесо")
-    s.set_channel_archived(b.id, True)
-    assert [h.channel_id for h in s.search("колесо")] == [a.id]
-
-
-def test_search_newest_first_and_limit(tmp_path):
-    s = Store(tmp_path / "p.db")
-    t = s.add_chat(_ch(s).id, "t", "claude")
-    ids = [s.add_message(t.id, "user", text_ru=f"колесо {i}").id for i in range(3)]
-    assert [h.item_id for h in s.search("колесо")] == ids[::-1]
-    assert len(s.search("колесо", limit=2)) == 2
-
-
-def test_snippet_contains_match(tmp_path):
-    s = Store(tmp_path / "p.db")
-    t = s.add_chat(_ch(s).id, "t", "claude")
-    s.add_message(t.id, "agent", text_en="a" * 500 + " NEEDLE " + "b" * 500)
-    [hit] = s.search("needle")
-    assert "NEEDLE" in hit.snippet and len(hit.snippet) <= 120
-
-
-def test_migration_v1_goes_to_v3(tmp_path):
-    db = tmp_path / "panel.db"
-    _make_v1(db)
-    s = Store(db)
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
-    chat = s.add_chat(s.add_channel("n", Path("E:/N")).id, "t", "claude", model="opus", effort="high")
-    assert (chat.model, chat.effort) == ("opus", "high")
-    assert not (tmp_path / "panel.db.v2.bak").exists()
-    assert Store(db).chat(chat.id).model == "opus"  # reopening a v3 base changes nothing
 
 
 def _make_v2(db: Path) -> None:
@@ -373,40 +472,118 @@ def _make_v2(db: Path) -> None:
     con.close()
 
 
-def test_migration_v2_to_v3_keeps_data(tmp_path):
+_V3_SCHEMA = """
+CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
+                       archived INTEGER NOT NULL DEFAULT 0, brief_ru TEXT NOT NULL DEFAULT '',
+                       brief_en TEXT, brief_en_of TEXT);
+CREATE TABLE chats (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                    title TEXT NOT NULL, agent TEXT NOT NULL, agent_session_id TEXT,
+                    archived INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT);
+CREATE TABLE messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id),
+                       role TEXT NOT NULL, text_ru TEXT, text_en TEXT, tokens_in INTEGER, tokens_out INTEGER,
+                       created_at TEXT NOT NULL DEFAULT (datetime('now')), model TEXT, effort TEXT);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE tasks (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                    chat_id INTEGER, title TEXT NOT NULL, agent TEXT, status TEXT NOT NULL,
+                    note TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE feed (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                   kind TEXT NOT NULL, chat_id INTEGER, text_ru TEXT, text_en TEXT,
+                   created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id),
+                        title TEXT NOT NULL, target TEXT NOT NULL);
+"""
+
+
+def _make_v3(db: Path) -> None:
+    con = sqlite3.connect(db)
+    con.executescript(_V3_SCHEMA + """
+        INSERT INTO channels VALUES (3, 'game', 'E:/Game', 0, 'цели', 'goals', 'цели');
+        INSERT INTO channels VALUES (7, 'tool', 'E:/Tool', 1, '', NULL, NULL);
+        INSERT INTO chats VALUES (12, 3, 'wheel', 'claude', 'sid-12', 0, 'opus', 'high');
+        INSERT INTO chats VALUES (15, 7, 'old', 'agy', NULL, 1, NULL, NULL);
+        INSERT INTO chats VALUES (21, 3, 'audit', 'agy', 'sid-21', 0, NULL, NULL);
+        INSERT INTO messages VALUES (100, 12, 'user', 'почини', 'fix', NULL, NULL, '2026-11-30 10:00:00', NULL, NULL);
+        INSERT INTO messages VALUES (101, 12, 'agent', 'готово', 'done', 5, 9, '2026-11-30 10:01:00', 'opus', 'high');
+        INSERT INTO messages VALUES (102, 15, 'agent', NULL, 'x', NULL, NULL, '2026-11-30 11:00:00', NULL, NULL);
+        INSERT INTO tasks VALUES (40, 3, 12, 'fix wheel', 'claude', 'needs_review', 'note', '2026-11-30 10:02:00');
+        INSERT INTO tasks VALUES (41, 7, NULL, 'later', NULL, 'todo', NULL, '2026-11-30 10:03:00');
+        INSERT INTO feed VALUES (50, 3, 'order', 12, 'почини', 'fix', '2026-11-30 10:00:00');
+        INSERT INTO feed VALUES (51, 7, 'note', NULL, 'заметка', NULL, '2026-11-30 10:05:00');
+        INSERT INTO bookmarks VALUES (60, 3, 'repo', 'https://example.com');
+        INSERT INTO settings VALUES ('theme', 'neon');
+        PRAGMA user_version = 3;
+    """)
+    con.commit()
+    con.close()
+
+
+def test_migration_v3_to_v4_keeps_everything(tmp_path):
     db = tmp_path / "panel.db"
-    _make_v2(db)
+    _make_v3(db)
     s = Store(db)
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 3
-    assert (tmp_path / "panel.db.v2.bak").exists()
-    [ch] = s.channels()
-    assert ch.name == "game"
-    [chat] = s.chats(ch.id)
-    assert (chat.title, chat.agent, chat.agent_session_id, chat.model, chat.effort) == ("chat 1", "agy", "sid",
-                                                                                        None, None)
-    [m] = s.messages(chat.id)
-    assert (m.text_ru, m.text_en, m.tokens_in, m.model, m.effort) == ("привет", "hi", 5, None, None)
-    assert s.get_setting("theme", "default") == "neon"
-    bak = sqlite3.connect(tmp_path / "panel.db.v2.bak")
-    assert bak.execute("PRAGMA user_version").fetchone()[0] == 2  # the copy is taken before the change
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    bak = sqlite3.connect(tmp_path / "panel.db.v3.bak")
+    assert bak.execute("PRAGMA user_version").fetchone()[0] == 3  # the copy is taken before the change
     bak.close()
 
+    game, tool = s.projects(include_archived=True)
+    assert (game.id, game.name, game.path, game.archived, game.brief_ru, game.brief_en, game.brief_en_of) == (
+        3, "game", Path("E:/Game"), False, "цели", "goals", "цели")
+    assert (tool.id, tool.archived) == (7, True)
+    [gg] = s.chats(game.id, include_archived=True)
+    [tg] = s.chats(tool.id, include_archived=True)
+    assert (gg.title, gg.brief_ru, tg.title) == ("General", "", "General")
 
-def test_chat_choice_roundtrip(tmp_path):
-    s = Store(tmp_path / "p.db")
-    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "claude")
-    assert (chat.model, chat.effort) == (None, None)
-    s.set_chat_choice(chat.id, "sonnet", "low")
-    assert (Store(tmp_path / "p.db").chat(chat.id).model, s.chat(chat.id).effort) == ("sonnet", "low")
-    s.set_chat_choice(chat.id, None, None)
-    assert (s.chat(chat.id).model, s.chat(chat.id).effort) == (None, None)
+    wheel, audit = s.threads(gg.id, include_archived=True)
+    assert (wheel.id, wheel.title, wheel.agent, wheel.agent_session_id, wheel.model, wheel.effort) == (
+        12, "wheel", "claude", "sid-12", "opus", "high")
+    assert (audit.id, audit.agent_session_id) == (21, "sid-21")
+    [old] = s.threads(tg.id, include_archived=True)
+    assert (old.id, old.archived) == (15, True)
+
+    m100, m101 = s.messages(12)
+    assert (m100.id, m100.thread_id, m100.text_ru, m100.created_at) == (100, 12, "почини", "2026-11-30 10:00:00")
+    assert (m101.id, m101.tokens_in, m101.tokens_out, m101.model, m101.effort) == (101, 5, 9, "opus", "high")
+    assert [m.id for m in s.messages(15)] == [102]
+
+    t40 = s.task(40)
+    assert (t40.chat_id, t40.thread_id, t40.title, t40.agent, t40.status, t40.note) == (
+        gg.id, 12, "fix wheel", "claude", "needs_review", "note")
+    assert s.task(41).chat_id == tg.id
+    [f50] = s.feed(gg.id)
+    assert (f50.id, f50.kind, f50.thread_id, f50.text_en, f50.created_at) == (
+        50, "order", 12, "fix", "2026-11-30 10:00:00")
+    assert [f.id for f in s.feed(tg.id)] == [51]
+    [bm] = s.bookmarks(game.id)
+    assert (bm.id, bm.title, bm.target) == (60, "repo", "https://example.com")
+    assert s.get_setting("theme", "default") == "neon"
+
+    t = s.add_thread(gg.id, "new", "claude")  # ids keep growing after the old ones
+    assert t.id > 21
+    assert Store(db).thread(12).title == "wheel"  # reopening a v4 base changes nothing
 
 
-def test_message_remembers_choice(tmp_path):
-    s = Store(tmp_path / "p.db")
-    chat = s.add_chat(s.add_channel("g", Path("E:/G")).id, "c", "claude")
-    a = s.add_message(chat.id, "agent", text_en="hi", model="opus", effort="high")
-    b = s.add_message(chat.id, "agent", text_en="hey")
-    s.update_message(b.id, model="sonnet", effort=None)
-    got = {m.id: (m.model, m.effort) for m in s.messages(chat.id)}
-    assert got == {a.id: ("opus", "high"), b.id: ("sonnet", None)}
+def test_migration_v1_and_v2_reach_v4(tmp_path):
+    db1 = tmp_path / "v1" / "panel.db"
+    db1.parent.mkdir()
+    _make_v1(db1)
+    s1 = Store(db1)
+    assert s1._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert s1.projects() == [] and s1.get_setting("theme", "default") == "neon"
+    assert (db1.parent / "panel.db.v1.bak").exists()
+    assert _thread(s1, model="opus").model == "opus"  # v4 tables work
+
+    db2 = tmp_path / "v2" / "panel.db"
+    db2.parent.mkdir()
+    _make_v2(db2)
+    s2 = Store(db2)
+    assert s2._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert (db2.parent / "panel.db.v2.bak").exists()
+    [p] = s2.projects()
+    [c] = s2.chats(p.id)
+    [t] = s2.threads(c.id)
+    assert (p.name, c.title, t.id, t.title, t.agent, t.agent_session_id, t.model) == (
+        "game", "General", 1, "chat 1", "agy", "sid", None)
+    [m] = s2.messages(t.id)
+    assert (m.text_ru, m.tokens_in, m.model) == ("привет", 5, None)
+    assert s2.get_setting("theme", "default") == "neon"
