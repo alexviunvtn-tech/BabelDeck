@@ -6,6 +6,7 @@ import claude_agent_sdk as sdk
 import pytest
 
 from agent_panel.agents.claude import ClaudeSession, claude_message_to_events
+from agent_panel.agents.models import Choice
 from agent_panel.agents.events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse,
                                        TurnDone)
 
@@ -287,3 +288,75 @@ def test_user_settings_loaded_by_default(qtbot, session_with):
     s.send("x")
     qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
     assert s._options_seen.setting_sources is None  # SDK default: user, project and local settings
+
+
+# ---------------------------------------------------------------- model and effort
+
+def _two_clients(s, hold_first=False):
+    """Factory for a session whose clients are recorded; only the first client may hold its turn."""
+    s._clients = []
+
+    def factory(options):
+        hold = asyncio.Event() if hold_first and not s._clients else None
+        c = FakeClient(lambda p: messages("simple_reply"), [], hold)
+        c.options = options
+        s._clients.append(c)
+        return c
+
+    s._client_factory = factory
+
+
+def test_claude_default_passes_nothing(qtbot, session_with):
+    s, got, _ = session_with(lambda p: messages("simple_reply"))
+    s.send("x")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    assert s._options_seen.model is None and s._options_seen.effort is None
+    assert [e.choice for e in got if isinstance(e, AgentText)] == [Choice()]
+
+
+def test_claude_choice_in_options(qtbot, session_with):
+    s, got, _ = session_with(lambda p: messages("simple_reply"), choice=Choice("opus", "high"))
+    s.send("x")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    assert (s._options_seen.model, s._options_seen.effort) == ("opus", "high")
+    assert s.turn_choice == Choice("opus", "high")
+
+
+def test_claude_switch_recreates_client_with_resume(qtbot):
+    s = ClaudeSession(7, Path("."), None)
+    _two_clients(s)
+    got = []
+    s.event.connect(got.append)
+    try:
+        s.send("one")
+        qtbot.waitUntil(lambda: sum(isinstance(e, TurnDone) for e in got) == 1, timeout=5000)
+        sid = s.session_id
+        s.set_choice(Choice("sonnet", None))
+        assert s.choice == Choice("sonnet", None)
+        s.send("two")
+        qtbot.waitUntil(lambda: sum(isinstance(e, TurnDone) for e in got) == 2, timeout=5000)
+        first, second = s._clients
+        assert "disconnect" in first.log
+        assert (second.options.resume, second.options.model, second.options.effort) == (sid, "sonnet", None)
+    finally:
+        s.close()
+
+
+def test_claude_switch_during_turn_applies_next(qtbot):
+    s = ClaudeSession(7, Path("."), None, choice=Choice("opus", "high"))
+    _two_clients(s, hold_first=True)
+    got = []
+    s.event.connect(got.append)
+    try:
+        s.send("one")
+        qtbot.waitUntil(lambda: any(isinstance(e, AgentText) for e in got), timeout=5000)
+        s.set_choice(Choice("haiku", "low"))  # turn one is still running
+        s.send("two")
+        assert s.turn_choice == Choice("opus", "high")
+        s._loop().call_soon_threadsafe(s._clients[0].hold.set)
+        qtbot.waitUntil(lambda: sum(isinstance(e, TurnDone) for e in got) == 2, timeout=5000)
+        assert [e.choice for e in got if isinstance(e, AgentText)] == [Choice("opus", "high"), Choice("haiku", "low")]
+        assert s.turn_choice == Choice("haiku", "low")
+        assert s._clients[0].options.model == "opus" and s._clients[1].options.model == "haiku"
+    finally:
+        s.close()

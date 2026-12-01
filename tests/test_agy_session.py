@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from agent_panel.agents.agy import AgySession, AgyStream
+from agent_panel.agents.models import Choice
 from agent_panel.agents.events import AgentFailed, AgentText, Notice, SessionStarted, ToolUse, TurnDone
 
 FIX = Path(__file__).parent / "fixtures" / "agy"
@@ -180,3 +181,70 @@ def test_not_busy_when_failure_arrives(qtbot):
     qtbot.waitUntil(lambda: bool(seen), timeout=5000)
     assert seen == [False]
     s.close()
+
+
+# ---------------------------------------------------------------- model and effort
+
+@pytest.fixture
+def argv_log(tmp_path, monkeypatch):
+    path = tmp_path / "argv.jsonl"
+    monkeypatch.setenv("FAKE_AGY_ARGS", str(path))
+    return lambda: [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def test_agy_default_has_no_flags(qtbot, session, argv_log):
+    s, got = session()
+    s.send("hi")
+    qtbot.waitUntil(lambda: done_count(got) == 1, timeout=10000)
+    [argv] = argv_log()
+    assert "--model" not in argv and "--effort" not in argv
+    assert [e.choice for e in got if isinstance(e, AgentText)] == [Choice()]
+
+
+def test_agy_flags_in_command(qtbot, argv_log):
+    s = AgySession(5, Path("."), None, command=FAKE_AGY, choice=Choice("gemini-4-neon", "high"))
+    got = []
+    s.event.connect(got.append)
+    try:
+        s.send("hi")
+        qtbot.waitUntil(lambda: done_count(got) == 1, timeout=10000)
+        [argv] = argv_log()
+        assert argv[-4:] == ["--model", "gemini-4-neon", "--effort", "high"]
+    finally:
+        s.close()
+
+
+def test_agy_switch_restarts_with_conversation(qtbot, session, argv_log):
+    s, got = session()
+    s.send("one")
+    qtbot.waitUntil(lambda: done_count(got) == 1, timeout=10000)
+    s.set_choice(Choice("gemini-4-carbon", None))
+    assert Notice(5, "Antigravity restarts on your next message (about 35 s).") in got
+    s.send("two")
+    qtbot.waitUntil(lambda: done_count(got) == 2, timeout=10000)
+    first, second = argv_log()
+    assert "--model" not in first
+    assert second[second.index("--conversation") + 1] == "fake-conv-1"
+    assert second[second.index("--model") + 1] == "gemini-4-carbon" and "--effort" not in second
+
+
+def test_agy_switch_during_turn_applies_next(qtbot, session, argv_log):
+    s, got = session()
+    s.send("one")  # the turn is running from here on
+    s.set_choice(Choice("gemini-4-neon", "low"))
+    s.send("two")
+    qtbot.waitUntil(lambda: done_count(got) == 2, timeout=15000)
+    assert [e.choice for e in got if isinstance(e, AgentText)] == [Choice(), Choice("gemini-4-neon", "low")]
+    first, second = argv_log()
+    assert "--model" not in first and second[-4:] == ["--model", "gemini-4-neon", "--effort", "low"]
+    assert s.turn_choice == Choice("gemini-4-neon", "low")
+
+
+def test_agy_same_choice_does_not_restart(qtbot, session, argv_log):
+    s, got = session()
+    s.send("one")
+    qtbot.waitUntil(lambda: done_count(got) == 1, timeout=10000)
+    s.set_choice(Choice())
+    s.send("two")
+    qtbot.waitUntil(lambda: done_count(got) == 2, timeout=10000)
+    assert len(argv_log()) == 1 and not any(isinstance(e, Notice) for e in got)

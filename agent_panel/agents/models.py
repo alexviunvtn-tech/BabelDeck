@@ -6,8 +6,6 @@ from typing import Callable
 
 from agent_panel.store import Agent
 
-from .agy import find_agy
-
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")  # aliases from code.claude.com/docs/en/model-config
 
@@ -44,8 +42,13 @@ def parse_agy_models(output: str) -> list[AgyModel]:
     return [AgyModel(slug, label, tuple(e for e in EFFORTS if e in found)) for slug, (label, found) in families.items()]
 
 
+def _find_agy() -> str:
+    from .agy import find_agy  # here, not at the top: agy -> events -> models would be a cycle
+    return find_agy()
+
+
 class AgyCatalog:
-    def __init__(self, run=subprocess.run, agy_path: Callable[[], str] = find_agy):
+    def __init__(self, run=subprocess.run, agy_path: Callable[[], str] = _find_agy):
         self._run, self._agy_path = run, agy_path
         self._models: list[AgyModel] | None = None
 

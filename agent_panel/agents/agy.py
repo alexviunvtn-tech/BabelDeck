@@ -8,9 +8,11 @@ import threading
 from pathlib import Path
 
 from .base import AgentSession, Decision
+from .models import Choice
 from .events import AgentFailed, AgentText, Notice, SessionStarted, ToolUse, TurnDone, tool_summary
 
 PROMPT_PREFIX = "Always respond in English.\n\n"
+RESTART_NOTICE = "Antigravity restarts on your next message (about 35 s)."
 FLAGS = ["-p=", "--input-format", "stream-json", "--output-format", "stream-json"]  # "-p=": prompts come via stdin
 
 
@@ -84,8 +86,10 @@ class AgyStream:
 class AgySession(AgentSession):
     """One long-lived agy process per chat (startup is ~35 s, a turn on a live process ~4 s)."""
 
-    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, command: list[str] | None = None):
-        super().__init__(chat_id, cwd, session_id)
+    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, command: list[str] | None = None,
+                 choice: Choice = Choice()):
+        super().__init__(chat_id, cwd, session_id, choice)
+        self._restart = False  # the choice changed: the live process goes after its turn
         self._command = command or [find_agy()]
         self._lock = threading.Lock()
         self._queue: collections.deque[str] = collections.deque()
@@ -99,6 +103,19 @@ class AgySession(AgentSession):
             self._busy = True
             if not self._in_turn:
                 self._start_next()
+
+    def set_choice(self, choice: Choice) -> None:
+        """agy takes the model only at start: the process is replaced, `--conversation` keeps the talk."""
+        with self._lock:
+            if choice == self._choice:
+                return
+            self._choice = choice
+            if self._proc is None:
+                return  # the next start already uses the new flags
+            self._restart = True
+            if not self._in_turn:
+                self._drop_proc()
+        self.event.emit(Notice(self.chat_id, RESTART_NOTICE))
 
     def answer_permission(self, request_id: str, decision: Decision) -> None:
         pass  # agy headless mode has no interactive permissions: rules only
@@ -134,13 +151,27 @@ class AgySession(AgentSession):
             self._proc.stdin.flush()
             self._in_turn = True
             self._stopping = False
+            self.turn_choice = self._choice
         except OSError as e:  # binary missing, or the process died before we wrote
             self._proc = None
             self._after_turn()  # state first, so `busy` is already right when the failure arrives
             self.event.emit(AgentFailed(self.chat_id, f"Cannot run agy: {e}"))
 
+    def _drop_proc(self) -> None:
+        """Ends the live process; its reader sees it is no longer ours and stays quiet. No wait: we hold the lock."""
+        proc, self._proc, self._restart = self._proc, None, False
+        if proc is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            proc.kill()
+
     def _spawn(self) -> None:
-        cmd = self._command + FLAGS + (["--conversation", self.session_id] if self.session_id else [])
+        m, e = self._choice.model, self._choice.effort
+        cmd = (self._command + FLAGS + (["--conversation", self.session_id] if self.session_id else [])
+               + (["--model", m] if m else []) + (["--effort", e] if e else []))
+        self._restart = False
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0
         proc = subprocess.Popen(cmd, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
@@ -156,6 +187,8 @@ class AgySession(AgentSession):
         if self._stopping and self._proc is not None:
             return  # a stopped process exits next; queued turns start on a new one in _read
         self._stopping = False
+        if self._restart:
+            self._drop_proc()
         if self._queue:
             self._start_next()
         else:
@@ -164,12 +197,15 @@ class AgySession(AgentSession):
     def _read(self, proc: subprocess.Popen, stderr: collections.deque) -> None:
         stream = AgyStream(self.chat_id)
         for line in proc.stdout:
+            choice = self.turn_choice  # before _after_turn below may start the next turn
             events = stream.feed(line)
             if stream.turn_finished:  # state first, so `busy` is already right when TurnDone arrives
                 with self._lock:
                     if proc is self._proc:
                         self._after_turn()
             for e in events:
+                if isinstance(e, AgentText):
+                    e = AgentText(e.chat_id, e.text_en, choice)
                 if isinstance(e, SessionStarted):
                     self.session_id = e.session_id
                 self.event.emit(e)

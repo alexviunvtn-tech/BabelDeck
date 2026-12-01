@@ -1,6 +1,8 @@
 """Events an agent session sends to the panel. All carry chat_id so they land in the right chat."""
 from dataclasses import dataclass
 
+from .models import Choice
+
 
 @dataclass(frozen=True)
 class SessionStarted:
@@ -12,6 +14,7 @@ class SessionStarted:
 class AgentText:
     chat_id: int
     text_en: str
+    choice: Choice = Choice()  # model and effort of the turn that wrote it, stamped when it is emitted
 
 
 @dataclass(frozen=True)

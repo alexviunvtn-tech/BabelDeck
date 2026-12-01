@@ -7,6 +7,7 @@ from pathlib import Path
 import claude_agent_sdk as sdk
 
 from .base import AgentSession, Decision
+from .models import Choice
 from .events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse, TurnDone,
                      tool_summary)
 
@@ -44,8 +45,9 @@ def claude_message_to_events(chat_id: int, msg) -> list:
 
 class ClaudeSession(AgentSession):
     def __init__(self, chat_id: int, cwd: Path, session_id: str | None, cli_path: str | None = None,
-                 user_settings: bool = True):
-        super().__init__(chat_id, cwd, session_id)
+                 user_settings: bool = True, choice: Choice = Choice()):
+        super().__init__(chat_id, cwd, session_id, choice)
+        self._new_client = False  # the choice changed: the next turn starts a new client that resumes
         self._cli_path = cli_path
         self._user_settings = user_settings
         self._client_factory = lambda options: sdk.ClaudeSDKClient(options=options)
@@ -66,6 +68,11 @@ class ClaudeSession(AgentSession):
             self._turns += 1
             self._busy = True
         asyncio.run_coroutine_threadsafe(self._turn(text_en), self._loop())
+
+    def set_choice(self, choice: Choice) -> None:
+        with self._count_lock:
+            if choice != self._choice:
+                self._choice, self._new_client = choice, True
 
     def answer_permission(self, request_id: str, decision: Decision) -> None:
         self._loop().call_soon_threadsafe(self._resolve, request_id, decision)
@@ -95,8 +102,9 @@ class ClaudeSession(AgentSession):
             self._thread.start()
         return self._ev_loop
 
-    def _options(self) -> sdk.ClaudeAgentOptions:
-        return sdk.ClaudeAgentOptions(
+    def _options(self, choice: Choice) -> sdk.ClaudeAgentOptions:
+        picked = {k: v for k, v in (("model", choice.model), ("effort", choice.effort)) if v is not None}
+        return sdk.ClaudeAgentOptions(**picked,  # Default: not passed at all, Claude Code picks
             cwd=str(self.cwd), resume=self.session_id, cli_path=self._cli_path,
             system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
             disallowed_tools=list(DISALLOWED), can_use_tool=self._can_use_tool,
@@ -110,9 +118,14 @@ class ClaudeSession(AgentSession):
         async with self._turn_lock:
             self._stopping = False
             finished = False
+            with self._count_lock:
+                choice, new_client, self._new_client = self._choice, self._new_client, False
+            self.turn_choice = choice
             try:
+                if new_client:
+                    await self._drop_client()  # the next client resumes the same session on the new model
                 if self._client is None:
-                    client = self._client_factory(self._options())
+                    client = self._client_factory(self._options(choice))
                     await client.connect()
                     self._client = client
                 await self._client.query(text)
@@ -120,6 +133,8 @@ class ClaudeSession(AgentSession):
                     for e in claude_message_to_events(self.chat_id, msg):
                         if isinstance(e, SessionStarted):
                             self.session_id = e.session_id
+                        if isinstance(e, AgentText):
+                            e = AgentText(e.chat_id, e.text_en, choice)
                         if isinstance(e, AgentFailed) and self._stopping:
                             e = Notice(self.chat_id, "Stopped.")
                         if isinstance(e, TurnDone):  # state first, so `busy` is already right when TurnDone arrives

@@ -3,6 +3,7 @@
 Echoes each prompt back as the agent's reply. A prompt containing "hang" never finishes (for stop tests).
 """
 import json
+import os
 import signal
 import sys
 import time
@@ -12,6 +13,9 @@ def out(obj):
     print(json.dumps(obj), flush=True)
 
 
+if os.environ.get("FAKE_AGY_ARGS"):  # tests read the command line of every start
+    with open(os.environ["FAKE_AGY_ARGS"], "a", encoding="utf-8") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\n")
 conv = "fake-conv-1"
 if "--conversation" in sys.argv:
     conv = sys.argv[sys.argv.index("--conversation") + 1]
