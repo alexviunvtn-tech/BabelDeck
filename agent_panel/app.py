@@ -37,6 +37,7 @@ class ThreadController(QObject):
     message_translated = Signal(int, str)  # message_id, text_ru
     continue_requested = Signal(int)  # thread_id: Master clicked Continue in new thread on the hint
     background_changed = Signal(int)  # thread_id: a background task started, changed or ended
+    terminal_changed = Signal(int)  # thread_id: opened in a terminal, or Resume here
     brief_wait_ms = 30_000  # the first order waits this long for the briefs' translations, then goes in Russian
 
     def __init__(self, thread: Thread, chat: Chat, project: Project, store: Store, worker: TranslationWorker,
@@ -66,6 +67,7 @@ class ThreadController(QObject):
         self._handoff_error: str | None = None
         self._swallow_turn_done = False  # the failed handoff's TurnDone may still come: it is not a review
         self._background: dict[str, list] = {}  # task_id -> [kind, description, last_tool], while the session runs
+        self.in_terminal = False  # memory only: after a restart the thread is a normal one again
 
         self.view = ThreadView(theme, project.path, store.attachments_for_message)
         self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path,
@@ -77,6 +79,16 @@ class ThreadController(QObject):
         lay.addWidget(self.view, 1)
         self.handoff_banner = self._make_handoff_banner()
         lay.addWidget(self.handoff_banner)
+        self.terminal_banner = QFrame()
+        self.terminal_banner.setObjectName("TerminalBanner")
+        bar = QHBoxLayout(self.terminal_banner)
+        bar.addWidget(QLabel("This thread is open in a terminal. Close it there, then click Resume here."), 1)
+        resume = QPushButton("Resume here")
+        resume.setObjectName("ResumeHereButton")
+        resume.clicked.connect(self.resume_here)
+        bar.addWidget(resume)
+        self.terminal_banner.hide()
+        lay.addWidget(self.terminal_banner)
         lay.addWidget(self.composer)
         self._theme = theme
         self.view.show_messages(store.messages(thread.id))
@@ -118,12 +130,36 @@ class ThreadController(QObject):
         self._brief_timer.stop()
         self._worker.done.disconnect(self._on_translated)
         self._worker.failed.disconnect(self._on_translation_failed)
+        self._drop_session()
+
+    def _drop_session(self) -> None:
         if self._session is not None:
             self._session.event.disconnect(self._on_event)
             self._session.close()
+            self._session = None
         if self._background:  # the session's tasks ended with it
             self._background.clear()
             self.background_changed.emit(self.thread.id)
+
+    def detach(self) -> None:
+        """Closes the panel's session (a running turn is cut off) so a terminal can own it. The thread stays
+        blocked until resume_here(): two writers in one session would mix the conversation."""
+        self._waiting_brief = []
+        self._brief_timer.stop()
+        self._drop_session()
+        self._turn_over()  # locks unanswered permission cards, composer and status back to idle
+        self.in_terminal = True
+        self.composer.setEnabled(False)
+        self.handoff_banner.hide()
+        self.terminal_banner.show()
+        self.terminal_changed.emit(self.thread.id)
+
+    def resume_here(self) -> None:
+        """The session comes back lazily: the next message resumes the saved session id."""
+        self.in_terminal = False
+        self.composer.setEnabled(True)
+        self.terminal_banner.hide()
+        self.terminal_changed.emit(self.thread.id)
 
     @property
     def busy(self) -> bool:
@@ -144,10 +180,13 @@ class ThreadController(QObject):
         return None
 
     def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...], files: list[FileRef] = (),
-                   notes: list[tuple[int, str, str]] = ()) -> None:
+                   notes: list[tuple[int, str, str]] = ()) -> bool:
         """The thread's first message carries the project and chat briefs; '#N' refs add those threads' results;
         files (already in the project folder) are listed by path; notes: extra (thread_id, label, text_en)
-        context put before the refs (the handoff note)."""
+        context put before the refs (the handoff note). False: not taken, the thread is open in a terminal."""
+        if self.in_terminal:  # one writer per session: the terminal has it until Resume here
+            self._add("notice", "Not sent: this thread is open in a terminal. Click Resume here, then send again.")
+            return False
         first = not any(m.role == "user" for m in self._store.messages(self.thread.id))
         first_in_project = bool(files) and not self._store.has_attachments(self.project.id)
         m = self._store.add_message(self.thread.id, "user", text_ru=body_ru, text_en=body_en)
@@ -162,18 +201,19 @@ class ThreadController(QObject):
         paths = [f[0] for f in files]
         if self._waiting_brief:  # an earlier order still waits for the brief: keep the messages in order
             self._waiting_brief.append((m.id, body_en, context, paths))
-            return
+            return True
         if not first:
             self._dispatch(build_prompt(body_en, None, None, context, paths), m.id)
-            return
+            return True
         (brief, ready), (chat_brief, chat_ready) = self._brief(), self._chat_brief()
         if ready and chat_ready:
             self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief), m.id)
-            return
+            return True
         self._waiting_brief.append((m.id, body_en, context, paths))
         self._add("notice", "Waiting for brief translation…")
         self._set_status("working")
         self._brief_timer.start(self.brief_wait_ms)
+        return True
 
     def background(self) -> list[tuple[str, str, str, str | None]]:
         """Running background tasks: (task_id, kind, description, last tool)."""
@@ -192,6 +232,9 @@ class ThreadController(QObject):
     def write_handoff(self, done: Callable[[str | None], None]) -> None:
         """Asks the agent for a handoff note; done(note_en) after the turn, done(None) if it failed or was stopped.
         A running turn finishes first."""
+        if self.in_terminal:
+            self._add("notice", "Handoff note failed: this thread is open in a terminal. Nothing was moved.")
+            return
         if self.busy:
             self._handoff_queued = done
             return

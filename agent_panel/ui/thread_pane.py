@@ -1,8 +1,8 @@
 """One open thread on the right: header (agent, #id title, task status, Model / Effort, Done / Return / Split /
 Close) and the chat."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from agent_panel.agents.models import Choice
 from agent_panel.app import ThreadController
@@ -50,6 +50,12 @@ class ThreadPane(QWidget):
         row.addWidget(icon)
         row.addWidget(self.title, 1)
         row.addWidget(self.status)
+        self.terminal_badge = QLabel("In terminal")
+        self.terminal_badge.setObjectName("InTerminalBadge")
+        self.terminal_badge.setToolTip("The session runs in a terminal; the panel waits for Resume here")
+        self.terminal_badge.setVisible(controller.in_terminal)
+        controller.terminal_changed.connect(lambda _id: self.terminal_badge.setVisible(self.controller.in_terminal))
+        row.addWidget(self.terminal_badge)
         self.background_counter = QToolButton()
         self.background_counter.setObjectName("BackgroundCounter")
         self.background_counter.setToolTip("Background tasks of this thread: commands, subagents")
@@ -67,6 +73,10 @@ class ThreadPane(QWidget):
         row.addWidget(self.picker.effort_combo)
         self._menu = QMenu(self)
         self._menu.addAction(theme.icon("split"), "Continue in new thread…").triggered.connect(self._continue)
+        self.terminal_action = self._menu.addAction("Open in terminal")
+        self.terminal_action.triggered.connect(self._open_terminal)
+        self._menu.setToolTipsVisible(True)
+        self._menu.aboutToShow.connect(self._refresh_terminal_action)
         for text, action, icon in (("Rename…", "rename", "chat"), ("Archive", "archive", "archive"),
                                    ("Delete…", "delete", "delete")):
             self._menu.addAction(theme.icon(icon), text).triggered.connect(
@@ -150,6 +160,23 @@ class ThreadPane(QWidget):
         box.move(self.background_counter.mapToGlobal(self.background_counter.rect().bottomLeft()))
         box.show()
         self.background_list = box
+
+    def _refresh_terminal_action(self) -> None:
+        cmd, why = self._ws.terminal_command(self.thread_id)
+        self.terminal_action.setEnabled(cmd is not None and not self.controller.in_terminal)
+        self.terminal_action.setToolTip(why or "Open this session in Windows Terminal as a normal CLI session")
+
+    def ask_stop_and_open(self) -> bool:
+        return QMessageBox.question(self, "Open in terminal", "The agent is still working. Stop and open?") \
+            == QMessageBox.Yes
+
+    def _open_terminal(self) -> None:
+        if self.controller.busy and not self.ask_stop_and_open():
+            return
+        error = self._ws.open_in_terminal(self.thread_id)
+        if error:
+            self.controller.composer.hint_label.setText(error)
+            self.controller.composer.hint_label.show()
 
     def ask_continue(self) -> str | None:
         """Master's addition for the new thread ('' = nothing), or None on Cancel."""

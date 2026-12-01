@@ -332,3 +332,91 @@ def test_counter_cleared_on_close(env, qtbot):
     qtbot.waitUntil(lambda: not _counter(p).isHidden(), timeout=3000)
     ctrl.close()
     assert ctrl.background() == [] and _counter(p).isHidden()
+
+
+# ------------------------------------------------------------ Open in terminal
+
+def _menu_action(p, text):
+    [a] = [a for a in p.menu().actions() if a.text() == text]
+    return a
+
+
+def test_menu_disabled_without_session(env, qtbot):
+    store, ws, ch, pane, sessions, script = env
+    t = store.add_thread(ch.id, "empty", "claude")
+    p = pane(t.id)
+    p.menu().aboutToShow.emit()
+    action = _menu_action(p, "Open in terminal")
+    assert not action.isEnabled() and "no session" in action.toolTip().lower()
+
+
+def test_detach_blocks_composer_until_resume(env, qtbot, monkeypatch):
+    store, ws, ch, pane, sessions, script = env
+    from agent_panel import workspace as workspace_mod
+
+    opened = []
+    monkeypatch.setattr(workspace_mod, "open_in_terminal", opened.append)
+    monkeypatch.setattr(workspace_mod, "terminal_command", lambda agent, path, sid: ["wt.exe", "claude", sid])
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    qtbot.waitUntil(lambda: store.task_for_thread(t.id).status == "needs_review", timeout=3000)
+    ctrl = ws.controller(t.id)
+    p.menu().aboutToShow.emit()
+    action = _menu_action(p, "Open in terminal")
+    assert action.isEnabled()
+    action.trigger()
+    assert opened == [["wt.exe", "claude", f"sid-{t.id}"]]
+    assert sessions[0].closed and ctrl.in_terminal
+    assert not ctrl.composer.isEnabled() and not p.findChild(QLabel, "InTerminalBadge").isHidden()
+    banner = ctrl.widget.findChild(QFrame, "TerminalBanner")
+    assert not banner.isHidden() and "Resume here" in banner.findChild(QLabel).text()
+    btn(p, "ResumeHereButton").click()
+    assert not ctrl.in_terminal and ctrl.composer.isEnabled() and banner.isHidden()
+    assert p.findChild(QLabel, "InTerminalBadge").isHidden()
+    ctrl._send("again", "снова", [])  # the session comes back lazily, resuming the saved id
+    qtbot.waitUntil(lambda: len(sessions) == 2, timeout=3000)
+    assert sessions[1].session_id == f"sid-{t.id}"
+
+
+def test_open_busy_thread_asks_first(env, qtbot, monkeypatch):
+    store, ws, ch, pane, sessions, script = env
+    from agent_panel import workspace as workspace_mod
+
+    opened = []
+    monkeypatch.setattr(workspace_mod, "open_in_terminal", opened.append)
+    monkeypatch.setattr(workspace_mod, "terminal_command", lambda agent, path, sid: ["wt.exe", sid])
+    script["value"] = [REPLY[0], "WAIT"]
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    qtbot.waitUntil(lambda: store.thread(t.id).agent_session_id is not None, timeout=3000)
+    monkeypatch.setattr(p, "ask_stop_and_open", lambda: False)
+    p.menu().aboutToShow.emit()
+    _menu_action(p, "Open in terminal").trigger()
+    assert opened == [] and not ws.controller(t.id).in_terminal
+    monkeypatch.setattr(p, "ask_stop_and_open", lambda: True)
+    _menu_action(p, "Open in terminal").trigger()
+    assert opened and ws.controller(t.id).in_terminal
+    assert store.task_for_thread(t.id).status == "needs_review"
+
+
+def test_nothing_reaches_the_session_while_in_terminal(env, qtbot, monkeypatch):
+    store, ws, ch, pane, sessions, script = env
+    from agent_panel import workspace as workspace_mod
+
+    monkeypatch.setattr(workspace_mod, "open_in_terminal", lambda cmd: None)
+    monkeypatch.setattr(workspace_mod, "terminal_command", lambda agent, path, sid: ["wt.exe", sid])
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    qtbot.waitUntil(lambda: store.task_for_thread(t.id).status == "needs_review", timeout=3000)
+    assert ws.open_in_terminal(t.id) is None
+    task = store.task_for_thread(t.id)
+    ws.return_task(task.id, "fix more", "доделай")  # from the Tasks panel
+    ws.continue_thread(t.id)
+    qtbot.wait(100)
+    assert len(sessions) == 1 and sessions[0].sent == ["fix"]
+    texts = [m.text_en for m in store.messages(t.id)]
+    assert any("open in a terminal" in (x or "") for x in texts)
+    assert len(store.threads(ch.id)) == 1
+    assert store.task_for_thread(t.id).status == "needs_review"  # the Return did not take

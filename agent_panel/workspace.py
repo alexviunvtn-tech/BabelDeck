@@ -11,6 +11,7 @@ from agent_panel.app import (ATTACH_NOTICE, SessionFactory, ThreadController,
                              session_factory as default_session_factory)
 from agent_panel.orders import HANDOFF_TASK, OrderError, check_refs, parse_order, strip_mention
 from agent_panel.store import Agent, Chat, Project, Store, Thread
+from agent_panel.terminal import open_in_terminal, terminal_command
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.composer import FileRef
 from agent_panel.ui.theme import Theme
@@ -164,6 +165,35 @@ class Workspace(QObject):
         else:
             send("")
 
+    def terminal_command(self, thread_id: int) -> tuple[list[str] | None, str]:
+        """(command, why not) for Open in terminal."""
+        thread = self._store.thread(thread_id)
+        if not thread.agent_session_id:
+            return None, "This thread has no session yet: send a message first."
+        cmd = terminal_command(thread.agent, self._store.project_of_thread(thread_id).path, thread.agent_session_id)
+        if cmd is None:
+            return None, ("Antigravity cannot be opened in a terminal." if thread.agent == "agy"
+                          else "This session cannot be opened in a terminal.")
+        return cmd, ""
+
+    def open_in_terminal(self, thread_id: int) -> str | None:
+        """Hands the session to a terminal; a running turn is cut off. Returns an error text or None."""
+        cmd, why = self.terminal_command(thread_id)
+        if cmd is None:
+            return why
+        ctrl = self.controller(thread_id)
+        if ctrl.busy:  # the turn is cut off: the task must not stay "working" forever
+            self._set_task(thread_id, status="needs_review", note="Stopped before the agent finished.")
+        ctrl.detach()
+        self._waiting.pop(thread_id, None)
+        self.activity_changed.emit()
+        try:
+            open_in_terminal(cmd)
+        except OSError as e:
+            ctrl.resume_here()
+            return f"Could not open a terminal: {e}"
+        return None
+
     def default_choice(self, agent: Agent) -> Choice:
         return default_choice(self._store, agent)
 
@@ -226,10 +256,11 @@ class Workspace(QObject):
 
     def return_task(self, task_id: int, comment_en: str, comment_ru: str, refs: tuple[int, ...] = ()) -> None:
         task = self._store.task(task_id)
+        if not self.controller(task.thread_id).send_order(comment_en, comment_ru, refs):
+            return  # open in a terminal: the thread said why, the task stays as it was
         self._store.update_task(task_id, status="working", note=None)
         self._store.add_feed(task.chat_id, "status", task.thread_id, text_ru=f"↩ Returned: {task.title}",
                              text_en=f"↩ Returned: {task.title}")
-        self.controller(task.thread_id).send_order(comment_en, comment_ru, refs)
         self.activity_changed.emit()
 
     def return_with_comment(self, task_id: int, comment_ru: str) -> None:
