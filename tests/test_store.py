@@ -76,7 +76,7 @@ def test_read_one_message(tmp_path):
 
 def test_fresh_db_is_v5(tmp_path):
     s = Store(tmp_path / "p.db")
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 6
     assert not list(tmp_path.glob("*.bak"))
 
 
@@ -521,7 +521,7 @@ def test_migration_v3_to_v4_keeps_everything(tmp_path):
     db = tmp_path / "panel.db"
     _make_v3(db)
     s = Store(db)
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 6
     bak = sqlite3.connect(tmp_path / "panel.db.v3.bak")
     assert bak.execute("PRAGMA user_version").fetchone()[0] == 3  # the copy is taken before the change
     bak.close()
@@ -568,7 +568,7 @@ def test_migration_v1_and_v2_reach_v4(tmp_path):
     db1.parent.mkdir()
     _make_v1(db1)
     s1 = Store(db1)
-    assert s1._db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert s1._db.execute("PRAGMA user_version").fetchone()[0] == 6
     assert s1.projects() == [] and s1.get_setting("theme", "default") == "neon"
     assert (db1.parent / "panel.db.v1.bak").exists()
     assert _thread(s1, model="opus").model == "opus"  # v4 tables work
@@ -577,7 +577,7 @@ def test_migration_v1_and_v2_reach_v4(tmp_path):
     db2.parent.mkdir()
     _make_v2(db2)
     s2 = Store(db2)
-    assert s2._db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert s2._db.execute("PRAGMA user_version").fetchone()[0] == 6
     assert (db2.parent / "panel.db.v2.bak").exists()
     [p] = s2.projects()
     [c] = s2.chats(p.id)
@@ -619,7 +619,7 @@ def test_migration_v4_to_v5(tmp_path):
     con.commit()
     con.close()
     s = Store(db)
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 6
     bak = sqlite3.connect(tmp_path / "panel.db.v4.bak")
     assert bak.execute("PRAGMA user_version").fetchone()[0] == 4
     bak.close()
@@ -650,3 +650,121 @@ def test_thread_continued_in(tmp_path):
     t = _thread(s)
     s.set_thread_continued_in(t.id, 99)
     assert s.thread(t.id).continued_in == 99
+
+
+# ------------------------------------------------------------ v6: imported threads, move between chats
+
+_V5_SCHEMA = _V4_SCHEMA.replace("PRAGMA user_version = 4;", """
+ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN sdk_uuid TEXT;
+ALTER TABLE threads ADD COLUMN continued_in INTEGER;
+INSERT INTO threads VALUES (6, 2, 'agy one', 'agy', 'sid-3', 0, NULL, NULL, NULL);
+PRAGMA user_version = 5;""")
+
+
+def test_migration_v5_to_v6(tmp_path):
+    db = tmp_path / "panel.db"
+    con = sqlite3.connect(db)
+    con.executescript(_V5_SCHEMA)
+    con.commit()
+    con.close()
+    s = Store(db)
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 6
+    bak = sqlite3.connect(tmp_path / "panel.db.v5.bak")
+    assert bak.execute("PRAGMA user_version").fetchone()[0] == 5
+    bak.close()
+    t = s.thread(3)
+    assert (t.title, t.agent_session_id, t.model, t.imported_at) == ("wheel", "sid-3", "opus", None)
+    assert s.thread(6).agent_session_id == "sid-3"  # same id, other agent: allowed
+    m4, m5 = s.messages(3)
+    assert (m4.text_ru, m4.imported, m5.tokens_out) == ("почини", False, 9)
+    assert s.get_setting("theme", "default") == "neon"
+    assert s.thread_by_session("claude", "sid-3").id == 3
+    with pytest.raises(sqlite3.IntegrityError):
+        s.set_session_id(_thread(s, s.chat(2)).id, "sid-3")
+    assert Store(db).thread(3).title == "wheel"  # reopening a v6 base changes nothing
+
+
+def _msgs():
+    from agent_panel.importers import ImportedMessage as M
+    return [M("user", "почини подвеску", "2026-11-20T10:00:00.000Z"), M("agent", "Done, fixed.", "2026-11-20T10:01:00Z"),
+            M("tool", "Read wheel.py", "2026-11-20T10:00:30Z")]
+
+
+def test_add_imported_thread(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    t = s.add_imported_thread(c.id, "Fix wheel", "claude", "sess-1", _msgs(), "Some lines of this session could not be read.")
+    assert (t.chat_id, t.title, t.agent, t.agent_session_id) == (c.id, "Fix wheel", "claude", "sess-1")
+    assert t.imported_at
+    note, user, agent, tool = s.messages(t.id)
+    assert (note.role, note.text_en, note.imported) == ("notice", "Some lines of this session could not be read.", True)
+    assert (user.role, user.text_ru, user.text_en, user.imported) == ("user", "почини подвеску", None, True)
+    assert (agent.role, agent.text_ru, agent.text_en) == ("agent", None, "Done, fixed.")
+    assert (tool.role, tool.text_en) == ("tool", "Read wheel.py")
+    assert user.created_at == "2026-11-20 10:00:00" and agent.created_at == "2026-11-20 10:01:00"
+    assert s.thread_by_session("claude", "sess-1").id == t.id
+    assert s.thread_by_session("agy", "sess-1") is None
+    plain = s.add_imported_thread(c.id, "No note", "agy", "sess-1", [], None)  # same id, other agent
+    assert s.messages(plain.id) == []
+
+
+def test_unique_session_per_agent(tmp_path):
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    s.add_imported_thread(c.id, "a", "claude", "sess-1", _msgs(), None)
+    with pytest.raises(sqlite3.IntegrityError):
+        s.add_imported_thread(c.id, "a again", "claude", "sess-1", _msgs(), None)
+    assert [t.title for t in s.threads(c.id)] == ["a"]
+    assert len(s.messages(s.threads(c.id)[0].id)) == 3
+
+
+def test_add_imported_thread_atomic(tmp_path):
+    from agent_panel.importers import ImportedMessage as M
+    s = Store(tmp_path / "p.db")
+    c = _chat(s)
+    bad = _msgs() + [M("agent", object(), "")]  # cannot be stored: fails after the thread and two messages
+    with pytest.raises(sqlite3.Error):
+        s.add_imported_thread(c.id, "broken", "claude", "sess-x", bad, None)
+    assert s.threads(c.id, include_archived=True) == []
+    assert s._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    assert s.thread_by_session("claude", "sess-x") is None
+
+
+def test_project_by_path_normalizes(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = s.add_project("X", Path(r"E:\Unreal Projects\X"))
+    s.add_project("Y", Path("E:/Unreal Projects/Y"))
+    assert s.project_by_path(Path("e:/unreal projects/x")).id == p.id
+    assert s.project_by_path(Path("E:\\Unreal Projects\\X\\")).id == p.id
+    assert s.project_by_path(Path("E:/Unreal Projects/X/../X")).id == p.id
+    assert s.project_by_path(Path("E:/Unreal Projects/X2")) is None
+    s.set_project_archived(p.id, True)
+    assert s.project_by_path(Path("e:/unreal projects/x")) is None  # archived projects take no imports
+
+
+def test_move_thread_moves_task_and_feed(tmp_path):
+    s = Store(tmp_path / "p.db")
+    p = _proj(s)
+    a, b = s.add_chat(p.id, "General"), s.add_chat(p.id, "Phase 1")
+    t, other = _thread(s, a), _thread(s, a, title="stays")
+    task = s.add_task(a.id, "fix", "claude", t.id, "working")
+    mine = s.add_feed(a.id, "order", t.id, text_ru="почини")
+    theirs = s.add_feed(a.id, "order", other.id, text_ru="другое")
+    loose = s.add_feed(a.id, "note", None, text_ru="заметка")
+    s.move_thread(t.id, b.id)
+    assert s.thread(t.id).chat_id == b.id and s.thread(other.id).chat_id == a.id
+    assert s.task(task.id).chat_id == b.id
+    assert [f.id for f in s.feed(b.id)] == [mine.id]
+    assert [f.id for f in s.feed(a.id)] == [theirs.id, loose.id]
+
+
+def test_move_to_other_project_rejected(tmp_path):
+    s = Store(tmp_path / "p.db")
+    a = _chat(s, _proj(s, "a"))
+    far = _chat(s, _proj(s, "b"))
+    t = _thread(s, a)
+    task = s.add_task(a.id, "fix", "claude", t.id)
+    with pytest.raises(ValueError):
+        s.move_thread(t.id, far.id)
+    assert s.thread(t.id).chat_id == a.id and s.task(task.id).chat_id == a.id

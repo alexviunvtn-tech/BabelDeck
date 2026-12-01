@@ -1,6 +1,8 @@
 """SQLite storage: projects → chats (topics) → threads (agent sessions) → messages; tasks, feed, bookmarks,
 attachments, settings. Written from background threads."""
 import json
+import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -25,12 +27,13 @@ CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, project_id INTEGER NOT
 CREATE TABLE IF NOT EXISTS threads (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id),
                                     title TEXT NOT NULL, agent TEXT NOT NULL, agent_session_id TEXT,
                                     archived INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT,
-                                    continued_in INTEGER);
+                                    continued_in INTEGER, imported_at TEXT);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id),
                                      role TEXT NOT NULL, text_ru TEXT, text_en TEXT,
                                      tokens_in INTEGER, tokens_out INTEGER,
                                      created_at TEXT NOT NULL DEFAULT (datetime('now')), model TEXT, effort TEXT,
-                                     hidden INTEGER NOT NULL DEFAULT 0, sdk_uuid TEXT);
+                                     hidden INTEGER NOT NULL DEFAULT 0, sdk_uuid TEXT,
+                                     imported INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id),
                                   thread_id INTEGER, title TEXT NOT NULL, agent TEXT, status TEXT NOT NULL,
@@ -45,7 +48,10 @@ CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY, project_id INTEG
                                         kind TEXT NOT NULL CHECK(kind IN ('image', 'file')),
                                         message_id INTEGER, feed_id INTEGER,
                                         created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE UNIQUE INDEX IF NOT EXISTS threads_session ON threads(agent, agent_session_id)
+  WHERE agent_session_id IS NOT NULL;
 """
+VERSION = 6
 # v2 -> v3: model and effort per thread and per reply. Columns are only added, nothing is dropped.
 _V3 = ("BEGIN; ALTER TABLE chats ADD COLUMN model TEXT; ALTER TABLE chats ADD COLUMN effort TEXT; "
        "ALTER TABLE messages ADD COLUMN model TEXT; ALTER TABLE messages ADD COLUMN effort TEXT; "
@@ -80,20 +86,25 @@ INSERT INTO feed (id, chat_id, kind, thread_id, text_ru, text_en, created_at)
   SELECT f.id, g.id, f.kind, f.chat_id, f.text_ru, f.text_en, f.created_at
   FROM feed_v3 f JOIN chats g ON g.project_id = f.channel_id;
 INSERT INTO bookmarks (id, project_id, title, target) SELECT id, channel_id, title, target FROM bookmarks_v3;
-""" + "".join(f"DROP TABLE {t}_v3;" for t in _OLD_TABLES) + "PRAGMA user_version = 5; COMMIT;")
+""" + "".join(f"DROP TABLE {t}_v3;" for t in _OLD_TABLES) + f"PRAGMA user_version = {VERSION}; COMMIT;")
 # v4 -> v5: hidden messages (Edit), the SDK's message uuids, thread continuations. Columns are only added.
 _V5 = ("BEGIN; ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0; "
        "ALTER TABLE messages ADD COLUMN sdk_uuid TEXT; ALTER TABLE threads ADD COLUMN continued_in INTEGER; "
        "PRAGMA user_version = 5; COMMIT;")
+# v5 -> v6: imported threads and messages; one thread per agent session. Columns and an index are only added.
+_V6 = ("BEGIN; ALTER TABLE messages ADD COLUMN imported INTEGER NOT NULL DEFAULT 0; "
+       "ALTER TABLE threads ADD COLUMN imported_at TEXT; "
+       "CREATE UNIQUE INDEX threads_session ON threads(agent, agent_session_id) WHERE agent_session_id IS NOT NULL; "
+       "PRAGMA user_version = 6; COMMIT;")
 
 _MESSAGE_FIELDS = {"role", "text_ru", "text_en", "tokens_in", "tokens_out", "model", "effort", "hidden", "sdk_uuid"}
 _TASK_FIELDS = {"title", "agent", "thread_id", "status", "note"}
 _FEED_FIELDS = {"text_ru", "text_en"}
 _PROJECT_COLS = "id, name, path, archived, brief_ru, brief_en, brief_en_of"
 _CHAT_COLS = "id, project_id, title, archived, brief_ru, brief_en, brief_en_of"
-_THREAD_COLS = "id, chat_id, title, agent, agent_session_id, archived, model, effort, continued_in"
+_THREAD_COLS = "id, chat_id, title, agent, agent_session_id, archived, model, effort, continued_in, imported_at"
 _MESSAGE_COLS = ("id, thread_id, role, text_ru, text_en, tokens_in, tokens_out, created_at, model, effort, hidden, "
-                 "sdk_uuid")
+                 "sdk_uuid, imported")
 _TASK_COLS = "id, chat_id, thread_id, title, agent, status, note, updated_at"
 _FEED_COLS = "id, chat_id, kind, thread_id, text_ru, text_en, created_at"
 _ATTACH_COLS = "id, project_id, path_rel, name, kind, message_id, feed_id"
@@ -134,6 +145,7 @@ class Thread:
     model: str | None = None  # None = Default: the agent's own choice
     effort: str | None = None
     continued_in: int | None = None  # the thread that took over this one's work
+    imported_at: str | None = None  # set when the thread came from Import sessions
 
 
 @dataclass
@@ -150,6 +162,7 @@ class Message:
     effort: str | None = None
     hidden: bool = False  # replaced by an Edit: kept in the base, left out of the thread and search
     sdk_uuid: str | None = None  # the agent's own id of this message, for Edit
+    imported: bool = False  # copied from an agent's session file, as is
 
 
 @dataclass
@@ -204,6 +217,13 @@ class SearchHit:
     snippet: str
 
 
+_CYRILLIC = re.compile("[\u0400-\u04FF]")
+
+
+def _norm_path(path) -> str:
+    return os.path.normcase(str(Path(path).resolve()))
+
+
 def _snippet(text: str, query: str, width: int = 120) -> str:
     at = max(text.casefold().find(query.casefold()), 0)
     start = max(0, min(at - width // 3, len(text) - width))
@@ -252,12 +272,12 @@ def _chat(row) -> Chat:
 
 
 def _thread(row) -> Thread:
-    i, c, t, a, sid, arch, m, e, cont = row
-    return Thread(i, c, t, a, sid, bool(arch), m, e, cont)
+    i, c, t, a, sid, arch, m, e, cont, imp = row
+    return Thread(i, c, t, a, sid, bool(arch), m, e, cont, imp)
 
 
 def _message(row) -> Message:
-    return Message(*row[:-2], bool(row[-2]), row[-1])
+    return Message(*row[:-3], bool(row[-3]), row[-2], bool(row[-1]))
 
 
 class Store:
@@ -270,7 +290,7 @@ class Store:
             shutil.copy2(db_path, Path(str(db_path) + ".v1.bak"))
             with self._db:
                 self._db.executescript("BEGIN;" + "".join(f"DROP TABLE IF EXISTS {t};" for t in _OLD_TABLES)
-                                       + _SCHEMA + "PRAGMA user_version = 5; COMMIT;")
+                                       + _SCHEMA + f"PRAGMA user_version = {VERSION}; COMMIT;")
         elif version == 2:
             shutil.copy2(db_path, Path(str(db_path) + ".v2.bak"))
             with self._db:
@@ -285,9 +305,14 @@ class Store:
             shutil.copy2(db_path, Path(str(db_path) + ".v4.bak"))
             with self._db:
                 self._db.executescript(_V5)
+            version = 5
+        if version == 5:
+            shutil.copy2(db_path, Path(str(db_path) + ".v5.bak"))
+            with self._db:
+                self._db.executescript(_V6)
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
-            self._db.execute("PRAGMA user_version = 5")
+            self._db.execute(f"PRAGMA user_version = {VERSION}")
 
     def _q(self, sql: str, args=()) -> list[tuple]:
         with self._lock, self._db:
@@ -327,6 +352,11 @@ class Store:
             for table in ("bookmarks", "attachments"):
                 self._db.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
             self._db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+
+    def project_by_path(self, path: Path) -> Project | None:
+        """The live project of this folder: same path after resolve(), case and slashes ignored."""
+        want = _norm_path(path)
+        return next((p for p in self.projects() if _norm_path(p.path) == want), None)
 
     def project_of_chat(self, chat_id: int) -> Project:
         [row] = self._q(f"SELECT {_PROJECT_COLS} FROM projects WHERE id = "
@@ -423,6 +453,40 @@ class Store:
 
     def set_session_id(self, thread_id: int, session_id: str) -> None:
         self._q("UPDATE threads SET agent_session_id = ? WHERE id = ?", (session_id, thread_id))
+
+    def thread_by_session(self, agent: Agent, session_id: str) -> Thread | None:
+        rows = self._q(f"SELECT {_THREAD_COLS} FROM threads WHERE agent = ? AND agent_session_id = ?",
+                       (agent, session_id))
+        return _thread(rows[0]) if rows else None
+
+    def add_imported_thread(self, chat_id: int, title: str, agent: Agent, session_id: str, messages,
+                            note: str | None) -> Thread:
+        """One transaction: the thread, its notice (if any) and every message as is. Cyrillic text goes to text_ru,
+        the rest to text_en; Translate fills the other one later. A session already here raises
+        sqlite3.IntegrityError and nothing is written."""
+        with self._lock, self._db:
+            tid = self._db.execute("INSERT INTO threads (chat_id, title, agent, agent_session_id, imported_at) "
+                                   "VALUES (?, ?, ?, ?, datetime('now'))", (chat_id, title, agent, session_id)).lastrowid
+            first_at = messages[0].at if messages else ""
+            rows = ([("notice", note, first_at)] if note else []) + [(m.role, m.text, m.at) for m in messages]
+            for role, text, at in rows:
+                ru = isinstance(text, str) and bool(_CYRILLIC.search(text))
+                self._db.execute("INSERT INTO messages (thread_id, role, text_ru, text_en, created_at, imported) "
+                                 "VALUES (?, ?, ?, ?, COALESCE(datetime(?), datetime('now')), 1)",
+                                 (tid, role, text if ru else None, None if ru else text, at))
+        return self.thread(tid)
+
+    def move_thread(self, thread_id: int, chat_id: int) -> None:
+        """Moves the thread with its task and its feed rows to another chat of the same project."""
+        with self._lock, self._db:
+            same = self._db.execute("SELECT (SELECT project_id FROM chats WHERE id = t.chat_id) = "
+                                    "(SELECT project_id FROM chats WHERE id = ?) FROM threads t WHERE t.id = ?",
+                                    (chat_id, thread_id)).fetchone()
+            if not same or not same[0]:
+                raise ValueError("a thread moves only to a chat of its own project")
+            for table in ("tasks", "feed"):
+                self._db.execute(f"UPDATE {table} SET chat_id = ? WHERE thread_id = ?", (chat_id, thread_id))
+            self._db.execute("UPDATE threads SET chat_id = ? WHERE id = ?", (chat_id, thread_id))
 
     # ------------------------------------------------------------ messages
 
