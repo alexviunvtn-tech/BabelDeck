@@ -178,6 +178,15 @@ def test_settings_engine_change_swaps_translator(app, qtbot, monkeypatch, tmp_pa
         def set_translator(self, tr):
             Worker.got = tr
 
-    connect_engine_switch(window, Worker(), store, tmp_path, make=lambda s, m: ("NEW", ["Engine X is not installed"]))
+    seen = []
+
+    def make(s, m, built):
+        seen.append(built)
+        return "NEW", ["Engine X is not installed"]
+
+    built = {"tgemma4b": "loaded"}
+    connect_engine_switch(window, Worker(), store, tmp_path, make=make, built=built)
+    window.open_settings()
     window.open_settings()
     assert Worker.got == "NEW"
+    assert seen == [built, built] and seen[0] is built  # loaded engines are reused across switches

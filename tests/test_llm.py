@@ -94,6 +94,73 @@ def test_llama_runtime_allows_second_openmp(monkeypatch, tmp_path):
     import types
     monkeypatch.delenv("KMP_DUPLICATE_LIB_OK", raising=False)
     monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=StubLlama))
+    monkeypatch.setattr(llm, "_backends_loaded", True, raising=False)
     assert llm._llama_class(tmp_path) is StubLlama
     import os
     assert os.environ["KMP_DUPLICATE_LIB_OK"] == "TRUE"
+
+
+def test_clean_keeps_second_paragraph_of_translation():
+    assert clean_llm_output("Первая часть.\n\nВторая часть.", "First part. Second part.") == \
+        "Первая часть. Вторая часть."
+
+
+def test_clean_drops_note_paragraph():
+    assert clean_llm_output("Готово.\n\nПримечание: «push» переведено как «отправить».", "Done.") == "Готово."
+
+
+def test_clean_keeps_label_that_is_in_source():
+    assert clean_llm_output("Translation: add the ZXQ0QXZ flag", "Перевод: добавь флаг ZXQ0QXZ") == \
+        "Translation: add the ZXQ0QXZ flag"
+
+
+def test_failed_load_fails_fast(monkeypatch, tmp_path):
+    made = []
+
+    class Broken:
+        def __init__(self, *a, **k):
+            made.append(1)
+            raise OSError("bad model")
+
+    monkeypatch.setattr(llm, "_llama_class", lambda runtime: Broken)
+    tr = LlamaTranslator(tmp_path / "m.gguf", "hymt2")
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="m.gguf"):
+            tr.translate("Hi.", "en", "ru")
+    assert made == [1]  # the slow load is not retried on every job
+
+
+def test_cut_off_generation_is_an_error(stub, tmp_path):
+    orig = stub.create_chat_completion
+
+    def cut(self, messages, **kwargs):
+        out = orig(self, messages, **kwargs)
+        out["choices"][0]["finish_reason"] = "length"
+        return out
+
+    stub.create_chat_completion = cut
+    with pytest.raises(RuntimeError, match="did not finish"):
+        LlamaTranslator(tmp_path / "m.gguf", "hymt2").translate("Hi.", "en", "ru")
+
+
+def test_backends_loaded_even_if_module_imported_earlier(monkeypatch, tmp_path):
+    import sys
+    import types
+    monkeypatch.setattr(llm, "_backends_loaded", False, raising=False)
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=StubLlama))
+    with pytest.raises(OSError):  # no ggml.dll in tmp_path: the backend load is attempted, not skipped
+        llm._llama_class(tmp_path)
+
+
+def test_clean_drops_paragraph_in_source_language():
+    assert clean_llm_output("Колесо на земле.\n\nHope this helps!", "The wheel is on the ground.") == \
+        "Колесо на земле."
+    assert clean_llm_output("Fix ZXQ0QXZ.\n\nИсправь ZXQ0QXZ.", "Почини ZXQ0QXZ.") == "Fix ZXQ0QXZ."
+    assert clean_llm_output("Открой ZXQ0QXZ.\n\nПотом ZXQ1QXZ.", "Open ZXQ0QXZ. Then ZXQ1QXZ.") == \
+        "Открой ZXQ0QXZ. Потом ZXQ1QXZ."  # placeholders are not source-language words
+
+
+def test_clean_keeps_paragraph_with_kept_english_names():
+    assert clean_llm_output("Я добавил функцию.\n\nСообщите, нужна ли она в Blueprints.",
+                            "I added the function. Let me know if you want it in Blueprints.") == \
+        "Я добавил функцию. Сообщите, нужна ли она в Blueprints."

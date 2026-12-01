@@ -63,3 +63,14 @@ def test_missing_llama_package_falls_back(store, tmp_path, monkeypatch):
 def test_no_opus_raises(store, tmp_path):
     with pytest.raises(RuntimeError):
         make_translator(store, tmp_path, installed=[])
+
+
+def test_rebuild_reuses_loaded_engine_and_drops_unused(store, tmp_path):
+    built = {}
+    first, _ = make_translator(store, tmp_path, installed=["opus", "tgemma4b"], built=built)
+    store.set_setting("engine_en_ru", "opus")
+    second, _ = make_translator(store, tmp_path, installed=["opus", "tgemma4b"], built=built)
+    assert second.routes[("ru", "en")] is first.routes[("ru", "en")]  # TranslateGemma not loaded twice
+    store.set_setting("engine_ru_en", "opus")
+    make_translator(store, tmp_path, installed=["opus", "tgemma4b"], built=built)
+    assert set(built) == {"opus"}  # nothing keeps the unused LLM alive

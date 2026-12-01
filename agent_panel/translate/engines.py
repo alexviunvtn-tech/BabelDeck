@@ -66,16 +66,19 @@ def engine_translators(engine_id: str, models_dir: Path) -> dict[tuple[Lang, Lan
     return {pair: shared.setdefault(f, LlamaTranslator(models_dir / f, style)) for pair, f in spec.dirs.items()}
 
 
-def make_translator(store, models_dir: Path, installed: list[str] | None = None
+def make_translator(store, models_dir: Path, installed: list[str] | None = None, built: dict | None = None
                     ) -> tuple["RoutedTranslator", list[str]]:
     """Engine per direction from Settings (else DEFAULT_ROUTES); a missing one falls back to opus-mt with a
-    warning. Models load on the first translation. RuntimeError when even opus-mt is missing."""
+    warning. Models load on the first translation. RuntimeError when even opus-mt is missing.
+    `built` (engine id -> translators) is kept between rebuilds: an engine still chosen keeps its loaded model,
+    engines no longer chosen are dropped so their memory is freed."""
     from .engine import engine_problem
 
     def ok(engine_id: str) -> bool:
         return engine_id in installed if installed is not None else engine_problem(models_dir, engine_id) is None
 
-    routes, warnings, built = {}, [], {}
+    built = {} if built is None else built
+    routes, warnings = {}, []
     for pair in SETTING_KEYS:
         engine_id = chosen_engine(store, pair)
         if not ok(engine_id):
@@ -87,6 +90,8 @@ def make_translator(store, models_dir: Path, installed: list[str] | None = None
         if engine_id not in built:
             built[engine_id] = engine_translators(engine_id, models_dir)
         routes[pair] = built[engine_id][pair]
+    for engine_id in [e for e in built if all(built[e][pair] is not routes[pair] for pair in routes)]:
+        del built[engine_id]
     return RoutedTranslator(routes), warnings
 
 

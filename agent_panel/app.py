@@ -277,14 +277,14 @@ def session_factory(chat: Chat, store: Store) -> SessionFactory:
     return lambda chat_id, cwd, sid: ClaudeSession(chat_id, cwd, sid, user_settings=user_settings)
 
 
-def connect_engine_switch(window, worker, store, models_dir: Path, make=None) -> None:
+def connect_engine_switch(window, worker, store, models_dir: Path, make=None, built: dict | None = None) -> None:
     """Settings → Translation changed: next job runs on the new engines, no restart."""
     if make is None:
         from agent_panel.translate.engines import make_translator as make
 
     def switch():
         try:
-            translator, warnings = make(store, models_dir)
+            translator, warnings = make(store, models_dir, built=built)
         except RuntimeError as e:
             window.show_warnings([f"Translator models: {e}. Messages can only be sent as is."])
             return
@@ -318,19 +318,21 @@ def main() -> int:
     if logo:
         app.setWindowIcon(QIcon(str(logo)))
     warnings = list(theme.warnings)
+    built: dict = {}  # engine id -> translators, shared with Settings switches so loaded models are reused
     try:
-        translator, engine_warnings = make_translator(store, MODELS_DIR)
+        translator, engine_warnings = make_translator(store, MODELS_DIR, built=built)
         warnings += engine_warnings
     except RuntimeError as e:  # jobs fail and the composer offers "Send as is"
         warnings.append(f"Translator models: {e}. Messages can only be sent as is.")
         translator = RoutedTranslator(engine_translators("opus", MODELS_DIR))
     worker = TranslationWorker(translator)
+    del translator  # only the worker may hold it: after a switch the old model must be freeable
     worker.start()
 
     workspace = Workspace(store, worker, theme)
     window = MainWindow(store, theme, workspace)
     window.show_warnings(warnings)
-    connect_engine_switch(window, worker, store, MODELS_DIR)
+    connect_engine_switch(window, worker, store, MODELS_DIR, built=built)
     window.attach_notifier(Notifier(theme, store, window.is_thread_visible))
 
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):

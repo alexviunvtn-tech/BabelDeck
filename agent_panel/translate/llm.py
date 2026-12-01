@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from .engine import Lang
+from .protect import placeholder_re
 
 Style = Literal["translategemma", "hymt2"]
 NAMES = {"ru": "Russian", "en": "English"}
@@ -15,8 +16,11 @@ INSTRUCTION = ("Translate from {src} to {dst}. Output only the translation. Keep
                "is. Keep Markdown symbols. Do not translate product names and technical terms from programming, "
                "Unreal Engine and Blender.")
 _PREAMBLE = re.compile(r"^\s*(?:here is the translation|here's the translation|translation|перевод)\s*:\s*", re.I)
+_CHATTER = re.compile(r"^\s*(?:\(|\*?(?:note|notes|explanation|translator'?s note|примечание|пояснение)\b)", re.I)
 _QUOTES = {'"': '"', "«": "»", "“": "”", "'": "'"}
+_CYRILLIC, _LATIN = re.compile(r"[А-Яа-яЁё]"), re.compile(r"[A-Za-z]")
 _lock = threading.Lock()
+_backends_loaded = False
 
 
 def _llama_class(runtime: Path):
@@ -24,16 +28,17 @@ def _llama_class(runtime: Path):
     # ctranslate2 loads Intel's libiomp5md.dll, llama.cpp loads LLVM's libomp.dll; the second OpenMP aborts the
     # process unless allowed. Safe enough here: the worker runs one translation at a time (Master's decision).
     os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+    global _backends_loaded
     with _lock:
         if "llama_cpp" not in sys.modules:
             os.environ["LLAMA_CPP_LIB_PATH"] = str(runtime)
-            import llama_cpp  # noqa: F401  loads llama.dll from LLAMA_CPP_LIB_PATH
+        import llama_cpp  # first import loads llama.dll from LLAMA_CPP_LIB_PATH
 
+        if not _backends_loaded:  # a flag, not sys.modules: a failed backend load is retried, not skipped
             ggml = ctypes.CDLL(str(runtime / "ggml.dll"))
             ggml.ggml_backend_load_all_from_path.argtypes = [ctypes.c_char_p]
             ggml.ggml_backend_load_all_from_path(str(runtime).encode())  # picks the ggml-cpu-* for this CPU
-        import llama_cpp
-
+            _backends_loaded = True
         return llama_cpp.Llama
 
 
@@ -46,10 +51,20 @@ def build_llm_messages(style: Style, text: str, src: Lang, dst: Lang) -> list[di
     return [{"role": "user", "content": INSTRUCTION.format(src=NAMES[src], dst=NAMES[dst]) + "\n\n" + official}]
 
 
+def _is_chatter(paragraph: str, source: str) -> bool:
+    """A note, or a paragraph with no letter of the target language (an echo or a remark in the source language)."""
+    target = _LATIN if _CYRILLIC.search(source) else _CYRILLIC
+    return bool(_CHATTER.match(paragraph) or not target.search(placeholder_re().sub("", paragraph)))
+
+
 def clean_llm_output(raw: str, source: str) -> str:
-    out = _PREAMBLE.sub("", raw.strip(), count=1).strip()
-    if "\n\n" not in source:  # the model added an explanation after the translation
-        out = out.split("\n\n", 1)[0].strip()
+    out = raw.strip()
+    if not _PREAMBLE.match(source):
+        out = _PREAMBLE.sub("", out, count=1).strip()
+    if "\n\n" not in source:  # the source is one line: extra paragraphs are its parts, or a note to drop
+        paragraphs = [p.strip() for p in out.split("\n\n") if p.strip()]
+        keep = next((i for i, p in enumerate(paragraphs) if i and _is_chatter(p, source)), len(paragraphs))
+        out = " ".join(paragraphs[:keep])
     src = source.strip()
     if len(out) >= 2 and out[0] in _QUOTES and out[-1] == _QUOTES[out[0]] and not (src and src[0] in _QUOTES):
         inner = out[1:-1]
@@ -67,11 +82,18 @@ class LlamaTranslator:
         self._gguf, self._style, self._threads, self._n_ctx = gguf, style, threads, n_ctx
         self._runtime = gguf.parent / LLAMA_RUNTIME
         self._llm = None
+        self._error: str | None = None
 
     def _load(self):
+        if self._error:  # loading takes seconds: a broken model fails every next job at once
+            raise RuntimeError(self._error)
         if self._llm is None:
-            self._llm = _llama_class(self._runtime)(str(self._gguf), n_gpu_layers=0, n_threads=self._threads,
-                                                    n_ctx=self._n_ctx, verbose=False)
+            try:
+                self._llm = _llama_class(self._runtime)(str(self._gguf), n_gpu_layers=0, n_threads=self._threads,
+                                                        n_ctx=self._n_ctx, verbose=False)
+            except Exception as e:
+                self._error = f"Cannot load {self._gguf.name}: {e}. Choose another engine in Settings."
+                raise RuntimeError(self._error) from e
         return self._llm
 
     def translate(self, text: str, src: Lang, dst: Lang) -> str:
@@ -80,4 +102,7 @@ class LlamaTranslator:
         out = self._load().create_chat_completion(
             messages=build_llm_messages(self._style, text, src, dst), temperature=0, repeat_penalty=1.05,
             max_tokens=min(3 * len(text) // 2 + 64, self._n_ctx // 2))
-        return clean_llm_output(out["choices"][0]["message"]["content"], text)
+        choice = out["choices"][0]
+        if choice.get("finish_reason") == "length":  # cut off or looping: never deliver half a translation
+            raise RuntimeError("The translation did not finish (too long or repeating).")
+        return clean_llm_output(choice["message"]["content"], text)
