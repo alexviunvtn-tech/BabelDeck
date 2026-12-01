@@ -162,6 +162,10 @@ class ThreadController(QObject):
         self.terminal_changed.emit(self.thread.id)
 
     @property
+    def status(self) -> str:
+        return self._status
+
+    @property
     def busy(self) -> bool:
         """The agent still has work from this thread: a running or queued turn, or an order waiting for the brief."""
         return (bool(self._waiting_brief) or self._handoff_queued is not None

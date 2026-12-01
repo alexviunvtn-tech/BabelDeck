@@ -192,8 +192,11 @@ class Sidebar(QWidget):
         self._items[(_PROJECT, project_id)].setExpanded(expanded)
 
     def set_thread_status(self, thread_id: int, chat_id: int, status: Status) -> None:
+        old_chat, _old = self._status.get(thread_id, (chat_id, None))
         self._status[thread_id] = (chat_id, status)
         self._refresh_chat_and_project(chat_id)
+        if old_chat != chat_id:  # Move to chat…: the old chat loses this thread's badge
+            self._refresh_chat_and_project(old_chat)
 
     def forget_thread(self, thread_id: int) -> None:
         chat_id, _status = self._status.pop(thread_id, (None, None))

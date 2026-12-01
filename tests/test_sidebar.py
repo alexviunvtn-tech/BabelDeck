@@ -182,3 +182,13 @@ def test_ctrl_k_focuses_search(qtbot, bar):
     bar.add_project_button.setFocus()
     bar.search_shortcut.activated.emit()
     assert bar.focusWidget() is bar.search_box
+
+
+def test_badge_leaves_old_chat_when_thread_moves(bar, store):
+    game, _dcc = store.projects()
+    design, phase = store.chats(game.id)
+    [t1] = store.threads(design.id)
+    bar.set_thread_status(t1.id, design.id, "working")
+    bar.set_thread_status(t1.id, phase.id, "working")  # Move to chat…
+    assert bar.chat_badge(design.id).property("status") == "idle"
+    assert bar.chat_badge(phase.id).property("status") == "working"

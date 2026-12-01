@@ -11,6 +11,7 @@ from agent_panel.store import Store
 from agent_panel.workspace import Workspace
 
 from .choice_picker import ChoicePicker
+from .dialogs import MoveThreadDialog
 from .theme import Theme
 
 _STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs review", "done": "done"}
@@ -77,6 +78,8 @@ class ThreadPane(QWidget):
         self.terminal_action.triggered.connect(self._open_terminal)
         self._menu.setToolTipsVisible(True)
         self._menu.aboutToShow.connect(self._refresh_terminal_action)
+        self._theme = theme
+        self._menu.addAction(theme.icon("chat"), "Move to chat…").triggered.connect(self._move)
         for text, action, icon in (("Rename…", "rename", "chat"), ("Archive", "archive", "archive"),
                                    ("Delete…", "delete", "delete")):
             self._menu.addAction(theme.icon(icon), text).triggered.connect(
@@ -84,7 +87,7 @@ class ThreadPane(QWidget):
         menu_button = QToolButton()
         menu_button.setObjectName("ThreadMenuButton")
         menu_button.setText("…")
-        menu_button.setToolTip("Continue in a new thread, rename, archive or delete this thread")
+        menu_button.setToolTip("Continue in a new thread, move to another chat, rename, archive or delete this thread")
         menu_button.setPopupMode(QToolButton.InstantPopup)
         menu_button.setMenu(self._menu)
         for b in (self.done_button, self.return_button, self.split_button, menu_button, self.close_button):
@@ -187,6 +190,25 @@ class ThreadPane(QWidget):
         extra = self.ask_continue()
         if extra is not None:
             self._ws.continue_thread(self.thread_id, extra)
+
+    def move_dialog(self) -> MoveThreadDialog:
+        chat_id = self._store.thread(self.thread_id).chat_id
+        project_id = self._store.chat(chat_id).project_id
+        return MoveThreadDialog([c for c in self._store.chats(project_id) if c.id != chat_id], self._theme, self)
+
+    def ask_move(self) -> int | str | None:
+        """A chat id, a new chat's title, or None on Cancel."""
+        dialog = self.move_dialog()
+        return dialog.value() if dialog.exec() else None
+
+    def _move(self) -> None:
+        target = self.ask_move()
+        if target is None:
+            return
+        if isinstance(target, str):
+            target = self._ws.add_chat(self._store.chat(self._store.thread(self.thread_id).chat_id).project_id,
+                                       target).id
+        self._ws.move_thread(self.thread_id, target)
 
     def _done(self) -> None:
         task = self._store.task_for_thread(self.thread_id)

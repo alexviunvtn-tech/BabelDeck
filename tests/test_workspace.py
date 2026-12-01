@@ -768,3 +768,55 @@ def test_commands_cached_per_project(env, qtbot):
     cursor.movePosition(cursor.MoveOperation.End)
     agy.edit.setTextCursor(cursor)
     assert agy.completion_prefix() == ""  # Antigravity threads offer no commands
+
+
+# ------------------------------------------------------------ Move to chat…
+
+def test_move_updates_feeds_both_chats(env, qtbot):
+    ws, store, *_ = env
+    a = new_chat(store)
+    b = store.add_chat(a.project_id, "Phase 1")
+    ws.post(a.id, "@claude fix", "@claude почини")
+    [t] = store.threads(a.id)
+    qtbot.waitUntil(lambda: task_status(store, t.id) == "needs_review", timeout=3000)
+    badges, activity = [], []
+    ws.thread_status.connect(lambda tid, cid, st: badges.append((tid, cid, st)))
+    ws.activity_changed.connect(lambda: activity.append(1))
+    ws.move_thread(t.id, b.id)
+    assert store.threads(a.id) == [] and [x.id for x in store.threads(b.id)] == [t.id]
+    assert store.task_for_thread(t.id).chat_id == b.id
+    assert [(f.kind, f.text_en) for f in store.feed(a.id)] == [("status", f"→ #{t.id} moved to Phase 1")]
+    kinds = [(f.kind, f.thread_id) for f in store.feed(b.id)]
+    assert kinds[:2] == [("order", t.id), ("summary", t.id)]
+    assert (store.feed(b.id)[-1].kind, store.feed(b.id)[-1].text_en) == ("status", f"← #{t.id} moved from General")
+    assert badges == [(t.id, b.id, "new")] and activity  # the unread reply's badge moves along
+    assert ws.controller(t.id).chat.id == b.id
+
+
+def test_move_running_thread_keeps_working(env, qtbot):
+    ws, store, sessions, scripts, notes, delay = env
+    a = new_chat(store)
+    b = store.add_chat(a.project_id, "Phase 1")
+    delay["value"] = 0.4
+    ws.post(a.id, "@claude fix", "@claude почини")
+    [t] = store.threads(a.id)
+    qtbot.waitUntil(lambda: ws.controller(t.id).busy, timeout=3000)
+    badges = []
+    ws.thread_status.connect(lambda tid, cid, st: badges.append((tid, cid, st)))
+    ws.move_thread(t.id, b.id)
+    assert ws.controller(t.id).busy  # the turn goes on
+    qtbot.waitUntil(lambda: task_status(store, t.id) == "needs_review", timeout=3000)
+    assert len(sessions) == 1 and not sessions[0].closed
+    assert store.task_for_thread(t.id).chat_id == b.id
+    assert [f.kind for f in store.feed(b.id) if f.kind == "summary"] == ["summary"]
+    assert [f.kind for f in store.feed(a.id)] == ["status"]
+    assert all(cid == b.id for _tid, cid, _st in badges)
+    assert (f"Ready for review — #{t.id} почини", t.id) in notes
+
+
+def test_move_to_same_chat_does_nothing(env):
+    ws, store, *_ = env
+    a = new_chat(store)
+    t = store.add_thread(a.id, "t", "claude")
+    ws.move_thread(t.id, a.id)
+    assert store.feed(a.id) == []

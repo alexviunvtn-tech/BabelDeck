@@ -87,6 +87,24 @@ class Workspace(QObject):
     def add_chat(self, project_id: int, title: str) -> Chat:
         return self._store.add_chat(project_id, title)
 
+    def move_thread(self, thread_id: int, chat_id: int) -> None:
+        """The thread, its task and its feed rows go to another chat of the same project. A running turn goes on:
+        the session is not touched, only the controller learns its new chat (badges, the new chat's brief)."""
+        old_id = self._store.thread(thread_id).chat_id
+        if old_id == chat_id:
+            return
+        self._store.move_thread(thread_id, chat_id)
+        old, new = self._store.chat(old_id), self._store.chat(chat_id)
+        # no thread_id on these rows: they stay in their chat if the thread moves again
+        for at, text in ((old, f"→ #{thread_id} moved to {new.title}"), (new, f"← #{thread_id} moved from {old.title}")):
+            self._store.add_feed(at.id, "status", text_ru=text, text_en=text)
+        ctrl = self._controllers.get(thread_id)
+        if ctrl is not None:
+            ctrl.chat = new
+            ctrl.thread = self._store.thread(thread_id)
+            self.thread_status.emit(thread_id, chat_id, ctrl.status)
+        self.activity_changed.emit()
+
     def post(self, chat_id: int, text_en: str, text_ru: str, choice: Choice | None = None,
              files: list[FileRef] = ()) -> None:
         """A chat message. '@agent' first opens a thread with a task; anything else is a note.

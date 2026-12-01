@@ -420,3 +420,42 @@ def test_nothing_reaches_the_session_while_in_terminal(env, qtbot, monkeypatch):
     assert any("open in a terminal" in (x or "") for x in texts)
     assert len(store.threads(ch.id)) == 1
     assert store.task_for_thread(t.id).status == "needs_review"  # the Return did not take
+
+
+# ------------------------------------------------------------ Move to chat…
+
+def _move_action(pane):
+    return next(a for a in pane.menu().actions() if a.text() == "Move to chat…")
+
+
+def test_move_dialog_lists_other_chats_only(env):
+    store, ws, ch, pane, *_ = env
+    t = store.add_thread(ch.id, "t", "claude")
+    p = pane(t.id)
+    alone = p.move_dialog()
+    assert [alone.chat_combo.itemText(i) for i in range(alone.chat_combo.count())] == ["New chat…"]
+    assert not alone.move_button.isEnabled()  # no other chat and no name yet
+    alone.name_edit.setText("Phase 1")
+    assert alone.move_button.isEnabled() and alone.value() == "Phase 1"
+    other = store.add_chat(ch.project_id, "Roadmap")
+    store.add_chat(store.add_project("far", Path(".")).id, "Elsewhere")
+    d = p.move_dialog()
+    assert [d.chat_combo.itemText(i) for i in range(d.chat_combo.count())] == ["Roadmap", "New chat…"]
+    assert d.move_button.isEnabled() and d.value() == other.id
+    assert not d.name_edit.isVisibleTo(d)
+
+
+def test_move_to_new_chat(env, monkeypatch):
+    store, ws, ch, pane, *_ = env
+    t = store.add_thread(ch.id, "t", "claude")
+    p = pane(t.id)
+    monkeypatch.setattr(p, "ask_move", lambda: "Phase 1")
+    _move_action(p).trigger()
+    [general, phase] = store.chats(ch.project_id)
+    assert phase.title == "Phase 1" and store.thread(t.id).chat_id == phase.id
+    monkeypatch.setattr(p, "ask_move", lambda: None)  # Cancel: nothing moves
+    _move_action(p).trigger()
+    assert store.thread(t.id).chat_id == phase.id and len(store.chats(ch.project_id)) == 2
+    monkeypatch.setattr(p, "ask_move", lambda: general.id)
+    _move_action(p).trigger()
+    assert store.thread(t.id).chat_id == general.id

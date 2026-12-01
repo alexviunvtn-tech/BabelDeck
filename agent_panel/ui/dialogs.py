@@ -1,4 +1,4 @@
-"""New project, New chat, New thread, delete confirmation and Settings dialogs."""
+"""New project, New chat, Move to chat, New thread, delete confirmation and Settings dialogs."""
 from pathlib import Path
 from typing import Callable
 
@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from agent_panel.agents.models import AGY_CATALOG, AgyCatalog, AgyModel, Choice, default_choice
 from agent_panel.paths import APP_ROOT, MODELS_DIR, THEMES_DIR
-from agent_panel.store import Store
+from agent_panel.store import Chat, Store
 from agent_panel.translate.engine import installed_engines
 from agent_panel.translate.engines import ENGINES, SETTING_KEYS, chosen_engine, direction, report_speeds
 
@@ -84,6 +84,46 @@ class NewChatDialog(QDialog):
 
     def value(self) -> str:
         return self.title_edit.text().strip()
+
+
+class MoveThreadDialog(QDialog):
+    """Move to chat…: another chat of the same project, or a new one."""
+
+    def __init__(self, chats: list[Chat], theme: Theme, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("MoveThreadDialog")
+        self.setWindowTitle("Move to chat")
+        self.chat_combo = QComboBox()
+        self.chat_combo.setObjectName("MoveChatCombo")
+        for chat in chats:
+            self.chat_combo.addItem(chat.title, chat.id)
+        self.chat_combo.addItem(theme.icon("add_chat"), "New chat…", None)
+        self.name_edit = QLineEdit()
+        self.name_edit.setObjectName("MoveNewChatEdit")
+        self.name_edit.setPlaceholderText("New chat title")
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.move_button = buttons.button(QDialogButtonBox.Ok)
+        self.move_button.setText("Move")
+        self.move_button.setIcon(theme.icon("chat"))
+        form = QFormLayout(self)
+        form.addRow("Chat", self.chat_combo)
+        form.addRow(self.name_edit)
+        form.addRow(buttons)
+        self.chat_combo.currentIndexChanged.connect(self._update)
+        self.name_edit.textChanged.connect(self._update)
+        self._update()
+
+    def _update(self) -> None:
+        new = self.chat_combo.currentData() is None
+        self.name_edit.setVisible(new)
+        self.move_button.setEnabled(not new or bool(self.name_edit.text().strip()))
+
+    def value(self) -> int | str:
+        """A chat id, or the title of a new chat."""
+        chat_id = self.chat_combo.currentData()
+        return self.name_edit.text().strip() if chat_id is None else chat_id
 
 
 class NewThreadDialog(QDialog):
