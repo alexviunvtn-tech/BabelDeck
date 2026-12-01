@@ -95,6 +95,15 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |
 | `ToolLine`, `NoticeLine`, `ErrorLine` | tool call line, notice, error |
+| `ImportedLabel` | "imported" mark above old history in a thread |
+| `TranslateButton` | Translate on an imported message |
+| `ImportDialog`, `ImportTree` | Import sessions dialog, its folder → session tree |
+| `ImportRescan`, `ImportButton` | Rescan and Import buttons |
+| `ImportProjectName` | name of a new project, in a folder row |
+| `ImportChatCombo`, `ImportIntoChat` | Chat list of one session, Into chat list for all checked |
+| `ImportMayBeOpen`, `ImportAlready` | "may be open now", "already in BabelDeck" marks |
+| `ImportWarning`, `ImportStatus`, `ImportProgress` | open-session warning, scan/import status, progress bar |
+| `MoveThreadDialog`, `MoveChatCombo`, `MoveNewChatEdit` | Move to chat… dialog, its chat list, the new chat name |
 | `TokenLabel` | under a reply: tokens, model, effort (`1.2k tokens · opus · high`) |
 | `ShowOriginalButton` | shows the English original |
 | `Composer`, `SendAsIsButton` | input area, send without translation |
