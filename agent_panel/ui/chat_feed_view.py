@@ -90,7 +90,8 @@ class ChatFeedView(QWidget):
         self._scroll.setWidget(self.feed_widget)
 
         self.composer = Composer(store, theme, validate=self.validate, completions=self.completions,
-                                 project_root=lambda: store.project(self.project_id).path)
+                                 project_root=lambda: store.project(self.project_id).path,
+                                 commands=lambda agent: store.commands(self.project_id) if agent == "claude" else None)
         self.composer.edit.setPlaceholderText("Message… @claude or @agy first gives an order (Ctrl+Enter to send)")
         self.composer.translate_requested.connect(self._translate)
         self.composer.send_requested.connect(self._post)

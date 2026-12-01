@@ -69,3 +69,19 @@ def test_forward_slash_drive_path_masked_whole(src):
 def test_placeholder_looking_text_survives(src):
     masked, table = mask(src)
     assert unmask(masked, table) == src
+
+
+def test_mask_slash_command_keeps_args_translatable():
+    masked, table = mask("/review проверь подвеску")
+    assert list(table.values()) == ["/review"] and masked.endswith(" проверь подвеску")
+    masked, table = mask("@claude /plugin:do-it_2 сделай")
+    assert "@claude /plugin:do-it_2" in table.values() and "сделай" in masked
+    masked, table = mask("первая строка\n/compact")
+    assert "/compact" in table.values()
+
+
+def test_slash_in_middle_not_masked():
+    _, table = mask("путь a/b и /review потом")
+    assert not any(v.startswith("/") for v in table.values())
+    _, table = mask("/usr/bin лежит тут")  # a path, not a command
+    assert "/usr" not in table.values()

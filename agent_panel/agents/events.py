@@ -41,6 +41,27 @@ class TurnDone:
 
 
 @dataclass(frozen=True)
+class CommandsAvailable:
+    """The agent's '/' commands and skills: (name without '/', description)."""
+    thread_id: int
+    commands: tuple[tuple[str, str], ...]
+
+
+def commands_from_server_info(info: dict | None) -> tuple[tuple[str, str], ...]:
+    out = []
+    for item in (info or {}).get("commands") or []:
+        if isinstance(item, str):
+            name, desc = item, ""
+        elif isinstance(item, dict):
+            name, desc = item.get("name"), item.get("description") or ""
+        else:
+            continue
+        if isinstance(name, str) and name.strip("/"):
+            out.append((name.strip().lstrip("/"), str(desc)))
+    return tuple(out)
+
+
+@dataclass(frozen=True)
 class Notice:
     thread_id: int
     text_en: str

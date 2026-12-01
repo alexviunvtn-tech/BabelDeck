@@ -4,12 +4,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal
 
-from PySide6.QtCore import QStringListModel, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QPixmap, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QCompleter, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
 
 from agent_panel.attachments import AttachError, prepare, save_clipboard_image
+from agent_panel.orders import AGENT_ALIASES
 from agent_panel.store import Store
 from agent_panel.translate.pipeline import needs_translation
 
@@ -97,6 +98,10 @@ class _Edit(QPlainTextEdit):
             super().insertFromMimeData(source)
 
 
+COMMANDS_HINT = "Commands appear after the first Claude reply in this project."
+Commands = Callable[[str | None], list[tuple[str, str]] | None]
+
+
 class Composer(QWidget):
     translate_requested = Signal(str)     # text_ru
     send_requested = Signal(str, str, list)  # text_en, text_ru, files: list[FileRef]
@@ -104,10 +109,12 @@ class Composer(QWidget):
 
     def __init__(self, store: Store, theme: Theme, validate: Callable[[str], str | None] | None = None,
                  completions: Callable[[], list[str]] | None = None,
-                 project_root: Callable[[], Path] | None = None):
+                 project_root: Callable[[], Path] | None = None, commands: Commands | None = None):
         """validate(text_ru) returns a hint to show instead of sending, or None.
         completions() gives '@agent' and '#12 title' items offered after '@' or '#'; only the token is inserted.
-        project_root() is where attachments are copied; without it nothing can be attached."""
+        project_root() is where attachments are copied; without it nothing can be attached.
+        commands(agent) gives the '/' commands offered at the start of a message (agent None) or right after a
+        leading '@agent': (name, description); None = no commands here, [] = none known yet."""
         super().__init__()
         self.setObjectName("Composer")
         self.setAcceptDrops(project_root is not None)
@@ -115,6 +122,7 @@ class Composer(QWidget):
         self._theme = theme
         self._validate = validate
         self._completions = completions
+        self._commands = commands
         self._project_root = project_root
         self._files: list[tuple[FileRef, AttachmentChip]] = []
         self.mode: Mode = "edit_ru"
@@ -146,7 +154,7 @@ class Composer(QWidget):
         self.completer.setWidget(self.edit)
         self.completer.setCaseSensitivity(Qt.CaseInsensitive)
         self.completer.activated.connect(self.insert_completion)
-        if completions is not None:
+        if completions is not None or commands is not None:
             self.edit.textChanged.connect(self._update_completer)
 
         self.failure_bar = QFrame()
@@ -314,12 +322,32 @@ class Composer(QWidget):
             self._emit_send(self._original_ru, self._original_ru)
 
     def completion_items(self) -> list[str]:
+        if self.completion_prefix().startswith("/"):
+            commands = self._slash_commands() or []
+            return [f"/{n} — {d}" if d else f"/{n}" for n, d in commands] or [COMMANDS_HINT]
         return self._completions() if self._completions else []
 
+    def _before_cursor(self) -> str:
+        return self.edit.toPlainText()[: self.edit.textCursor().position()]
+
+    def _slash_commands(self) -> list[tuple[str, str]] | None:
+        """The commands for a '/' token at the start of the message or right after a leading '@agent'."""
+        if self._commands is None:
+            return None
+        head = self._before_cursor().rsplit("/", 1)[0].split()
+        if not head:
+            return self._commands(None)
+        if len(head) == 1 and head[0].startswith("@"):
+            agent = AGENT_ALIASES.get(head[0][1:].rstrip(",:;.!?").lower())
+            return self._commands(agent) if agent else None
+        return None
+
     def completion_prefix(self) -> str:
-        """The '@…' or '#…' token right before the cursor, else ''."""
-        before = self.edit.toPlainText()[: self.edit.textCursor().position()]
+        """The '@…', '#…' or '/…' token right before the cursor, else ''."""
+        before = self._before_cursor()
         token = before.split()[-1] if before and not before[-1].isspace() else ""
+        if token.startswith("/") and "/" not in token[1:]:
+            return token if self._slash_commands() is not None else ""
         return token if token[:1] in ("@", "#") else ""
 
     def insert_completion(self, item: str) -> None:
@@ -335,8 +363,15 @@ class Composer(QWidget):
         if not prefix:
             self.completer.popup().hide()
             return
-        self.completer.setModel(QStringListModel(self.completion_items(), self.completer))
-        self.completer.setCompletionPrefix(prefix)
+        model = QStandardItemModel(self.completer)
+        items = self.completion_items()
+        for text in items:
+            item = QStandardItem(text)
+            if text == COMMANDS_HINT:
+                item.setFlags(Qt.NoItemFlags)  # a hint, not something to insert
+            model.appendRow(item)
+        self.completer.setModel(model)
+        self.completer.setCompletionPrefix("" if items == [COMMANDS_HINT] else prefix)
         if self.completer.completionCount():
             rect = self.edit.cursorRect()
             rect.setWidth(260)

@@ -739,3 +739,32 @@ def test_new_thread_keeps_model_and_effort(env, qtbot):
     qtbot.waitUntil(lambda: len(store.threads(ch.id)) == 2, timeout=3000)
     new = store.threads(ch.id)[1]
     assert (new.model, new.effort) == ("opus", "high")
+
+
+# ------------------------------------------------------------ slash commands
+
+def test_commands_cached_per_project(env, qtbot):
+    from agent_panel.agents.events import CommandsAvailable
+
+    ws, store, sessions, *_ = env
+    a, b = new_chat(store, "a"), new_chat(store, "b")
+    ws.post(a.id, "@claude fix", "@claude почини")
+    [t] = store.threads(a.id)
+    qtbot.waitUntil(lambda: bool(sessions), timeout=3000)
+    sessions[0].event.emit(CommandsAvailable(t.id, (("review", "Review a PR"),)))
+    qtbot.waitUntil(lambda: store.commands(a.project_id) == [("review", "Review a PR")], timeout=3000)
+    assert store.commands(b.project_id) == []
+    assert ws.controller(t.id).composer.completion_items() == []  # no '/' typed yet
+    ws.controller(t.id).composer.edit.setPlainText("/r")
+    cursor = ws.controller(t.id).composer.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    ws.controller(t.id).composer.edit.setTextCursor(cursor)
+    assert ws.controller(t.id).composer.completion_items() == ["/review — Review a PR"]
+    ws.post(b.id, "@agy fix", "@agy почини")
+    [tb] = store.threads(b.id)
+    agy = ws.controller(tb.id).composer
+    agy.edit.setPlainText("/r")
+    cursor = agy.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    agy.edit.setTextCursor(cursor)
+    assert agy.completion_prefix() == ""  # Antigravity threads offer no commands

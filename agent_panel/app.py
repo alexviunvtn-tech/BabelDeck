@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushBu
 
 from agent_panel.agents.base import AgentSession
 from agent_panel.agents.models import AgyModel, Choice, fix_choice
-from agent_panel.agents.events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse,
-                                       TurnDone)
+from agent_panel.agents.events import (AgentFailed, AgentText, CommandsAvailable, Notice, PermissionAsked,
+                                       SessionStarted, ToolUse, TurnDone)
 from agent_panel.orders import (AGENT_LABELS, HANDOFF_PROMPT, OrderError, build_prompt, check_refs, parse_order,
                                 strip_mention, thread_summary_en)
 from agent_panel.store import Chat, Project, Store, Thread
@@ -65,7 +65,8 @@ class ThreadController(QObject):
         self._swallow_turn_done = False  # the failed handoff's TurnDone may still come: it is not a review
 
         self.view = ThreadView(theme, project.path, store.attachments_for_message)
-        self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path)
+        self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path,
+                                 commands=self._commands)
         self.widget = QWidget()
         self.widget.setObjectName("ChatPage")
         lay = QVBoxLayout(self.widget)
@@ -167,6 +168,12 @@ class ThreadController(QObject):
         self._add("notice", "Waiting for brief translation…")
         self._set_status("working")
         self._brief_timer.start(self.brief_wait_ms)
+
+    def _commands(self, agent: str | None) -> list[tuple[str, str]] | None:
+        """'/' commands for this thread's composer; only Claude Code reports them."""
+        if self.thread.agent != "claude" or agent not in (None, "claude"):
+            return None
+        return self._store.commands(self.project.id)
 
     def write_handoff(self, done: Callable[[str | None], None]) -> None:
         """Asks the agent for a handoff note; done(note_en) after the turn, done(None) if it failed or was stopped.
@@ -325,6 +332,8 @@ class ThreadController(QObject):
             job = f"out:{self.thread.id}:{m.id}"
             self._jobs[job] = m.id
             self._worker.submit(job, e.text_en, "en", "ru")
+        elif isinstance(e, CommandsAvailable):
+            self._store.set_commands(self.project.id, e.commands)
         elif isinstance(e, ToolUse):
             self._add("tool", f"{e.name}: {e.summary}" if e.summary else e.name)
         elif isinstance(e, PermissionAsked):

@@ -336,3 +336,20 @@ def test_chips_rendered_in_thread_and_feed(fenv, qtbot):
     view = ws.controller(t.id).view
     [m] = [m for m in store.messages(t.id) if m.role == "user"]
     assert len(view.bubble(m.id).findChildren(QWidget, "AttachmentChip")) == 1
+
+
+def test_completer_after_mention_in_feed(env):
+    store, ws, ch, view, _ = env
+    store.set_commands(ch.project_id, [("review", "Review a PR")])
+    v = view()
+    for text, prefix in (("@claude /re", "/re"), ("@agy /re", ""), ("/re", "")):
+        v.composer.edit.setPlainText(text)
+        cursor = v.composer.edit.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        v.composer.edit.setTextCursor(cursor)
+        assert v.composer.completion_prefix() == prefix, text
+    v.composer.edit.setPlainText("@claude /re")
+    cursor = v.composer.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    v.composer.edit.setTextCursor(cursor)
+    assert v.composer.completion_items() == ["/review — Review a PR"]

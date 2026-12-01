@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
 from agent_panel.store import Store
@@ -232,3 +233,53 @@ def test_no_project_root_no_attachments(make):
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(str(Path(__file__)))])
     assert not c.edit.canInsertFromMimeData(mime) or c.files() == []
+
+
+# ---------------------------------------------------------------- slash commands
+
+from agent_panel.ui.composer import COMMANDS_HINT  # noqa: E402
+
+CMDS = [("review", "Review a PR"), ("compact", "")]
+
+
+def _type(c, text):
+    c.edit.setPlainText(text)
+    cursor = c.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    c.edit.setTextCursor(cursor)
+
+
+def _with_commands(qtbot, tmp_path, commands):
+    c = Composer(Store(tmp_path / "c.db"), load_theme("default"), commands=commands)
+    qtbot.addWidget(c)
+    return c
+
+
+def test_completer_shows_commands_after_slash(qtbot, tmp_path):
+    c = _with_commands(qtbot, tmp_path, lambda agent: CMDS if agent in (None, "claude") else None)
+    _type(c, "/re")
+    assert c.completion_prefix() == "/re"
+    assert c.completion_items() == ["/review — Review a PR", "/compact"]
+    c.insert_completion("/review — Review a PR")
+    assert c.edit.toPlainText() == "/review "
+    _type(c, "почини /re")  # not the start of the message
+    assert c.completion_prefix() == ""
+    _type(c, "@claude /co")
+    assert c.completion_prefix() == "/co"
+    _type(c, "@agy /co")
+    assert c.completion_prefix() == ""
+
+
+def test_no_commands_callback_no_slash_completion(qtbot, tmp_path):
+    c = _with_commands(qtbot, tmp_path, None)
+    _type(c, "/re")
+    assert c.completion_prefix() == ""
+
+
+def test_empty_cache_hint(qtbot, tmp_path):
+    c = _with_commands(qtbot, tmp_path, lambda agent: [])
+    _type(c, "/")
+    assert c.completion_items() == [COMMANDS_HINT]
+    c._update_completer()  # typing does this; setPlainText left the cursor at the start
+    model = c.completer.model()
+    assert model.rowCount() == 1 and not (model.flags(model.index(0, 0)) & Qt.ItemIsEnabled)

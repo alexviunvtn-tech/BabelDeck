@@ -64,9 +64,14 @@ def test_error_result_becomes_failed():
 class FakeClient:
     """Replays fixture messages; records the call order."""
 
+    server_info = None  # get_server_info() answer
+
     def __init__(self, script, log, hold: asyncio.Event | None = None):
         self.script, self.log, self.hold = script, log, hold
         self.prompts = []
+
+    async def get_server_info(self):
+        return self.server_info
 
     async def connect(self):
         self.log.append("connect")
@@ -360,3 +365,30 @@ def test_claude_switch_during_turn_applies_next(qtbot):
         assert s._clients[0].options.model == "opus" and s._clients[1].options.model == "haiku"
     finally:
         s.close()
+
+
+# ---------------------------------------------------------------- slash commands
+
+def test_session_emits_commands_from_server_info(qtbot, session_with, monkeypatch):
+    from agent_panel.agents.events import CommandsAvailable
+
+    monkeypatch.setattr(FakeClient, "server_info", {"commands": [
+        {"name": "review", "description": "Review a pull request", "argumentHint": "<pr>"},
+        {"name": "/compact", "description": ""}, "init", {"description": "no name"}]})
+    s, got, _ = session_with(lambda p: messages("simple_reply"))
+    s.send("a")
+    s.send("b")
+    qtbot.waitUntil(lambda: sum(isinstance(e, TurnDone) for e in got) == 2, timeout=5000)
+    cmds = [e for e in got if isinstance(e, CommandsAvailable)]
+    assert len(cmds) == 1  # once per connected client
+    assert cmds[0].thread_id == 7
+    assert cmds[0].commands == (("review", "Review a pull request"), ("compact", ""), ("init", ""))
+
+
+def test_no_server_info_no_commands(qtbot, session_with):
+    from agent_panel.agents.events import CommandsAvailable
+
+    s, got, _ = session_with(lambda p: messages("simple_reply"))
+    s.send("a")
+    qtbot.waitUntil(lambda: any(isinstance(e, TurnDone) for e in got), timeout=5000)
+    assert not any(isinstance(e, CommandsAvailable) for e in got)

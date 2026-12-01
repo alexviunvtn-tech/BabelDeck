@@ -1,5 +1,6 @@
 """SQLite storage: projects → chats (topics) → threads (agent sessions) → messages; tasks, feed, bookmarks,
 attachments, settings. Written from background threads."""
+import json
 import shutil
 import sqlite3
 import threading
@@ -453,6 +454,16 @@ class Store:
     def set_setting(self, key: str, value: str) -> None:
         self._q("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value))
+
+    def commands(self, project_id: int) -> list[tuple[str, str]]:
+        """The last '/' command list Claude sent in this project: (name, description)."""
+        try:
+            return [(str(n), str(d)) for n, d in json.loads(self.get_setting(f"commands:{project_id}", "[]"))]
+        except (ValueError, TypeError):
+            return []
+
+    def set_commands(self, project_id: int, commands) -> None:
+        self.set_setting(f"commands:{project_id}", json.dumps([list(c) for c in commands], ensure_ascii=False))
 
     # ------------------------------------------------------------ tasks
 

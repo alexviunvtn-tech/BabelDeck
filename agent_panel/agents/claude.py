@@ -8,8 +8,8 @@ import claude_agent_sdk as sdk
 
 from .base import AgentSession, Decision
 from .models import Choice
-from .events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse, TurnDone,
-                     tool_summary)
+from .events import (AgentFailed, AgentText, CommandsAvailable, Notice, PermissionAsked, SessionStarted, ToolUse,
+                     TurnDone, commands_from_server_info, tool_summary)
 
 SYSTEM_APPEND = (
     "Always respond in English. The user reads your replies through a local translator, so write every reply "
@@ -128,6 +128,7 @@ class ClaudeSession(AgentSession):
                     client = self._client_factory(self._options(choice))
                     await client.connect()
                     self._client = client
+                    await self._emit_commands(client)
                 await self._client.query(text)
                 async for msg in self._client.receive_response():
                     for e in claude_message_to_events(self.thread_id, msg):
@@ -149,6 +150,14 @@ class ClaudeSession(AgentSession):
             finally:
                 if not finished:
                     self._finish_turn()
+
+    async def _emit_commands(self, client) -> None:
+        try:
+            info = await client.get_server_info()
+        except Exception:
+            return  # the list is a convenience: a turn never fails because of it
+        if info:
+            self.event.emit(CommandsAvailable(self.thread_id, commands_from_server_info(info)))
 
     def _finish_turn(self) -> None:
         with self._count_lock:
