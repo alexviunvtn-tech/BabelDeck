@@ -87,7 +87,7 @@ class NewChatDialog(QDialog):
 
 
 class NewThreadDialog(QDialog):
-    """Another way to give an order besides '@agent' in the channel."""
+    """Another way to give an order besides '@agent' in the chat."""
 
     def __init__(self, theme: Theme, parent: QWidget | None = None,
                  defaults: Callable[[str], Choice] = lambda agent: Choice(),

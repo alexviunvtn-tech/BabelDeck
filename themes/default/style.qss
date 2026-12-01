@@ -49,8 +49,9 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #StatusBadge[status="idle"] { background: transparent; }
 
 /* ---- channel ---- */
-#ChannelHeader { background: {{colors.panel}}; border-bottom: 1px solid {{colors.border}}; }
-#ChannelTitle { font-weight: bold; font-size: {{fonts.size}}pt; }
+#ChatHeader { background: {{colors.panel}}; border-bottom: 1px solid {{colors.border}}; }
+#ChatTitle { font-weight: bold; font-size: {{fonts.size}}pt; }
+#ChatPath { color: {{colors.text_dim}}; }
 #FeedOrder { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 6px; }
 #FeedNote { border-left: 3px solid {{colors.text_dim}}; padding-left: 6px; }
 #FeedSummary { background: {{colors.agent_bubble}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; padding: 6px; }
@@ -99,7 +100,7 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #BriefStatus[state="failed"] { color: {{colors.warn}}; }
 
 /* ---- chat ---- */
-#ChatView { background: {{colors.bg}}; }
+#ThreadView { background: {{colors.bg}}; }
 #UserBubble { background: {{colors.user_bubble}}; border-radius: {{radius}}px; padding: 8px; }
 #AgentBubble { background: {{colors.agent_bubble}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; padding: 8px; }
 #ToolLine { color: {{colors.text_dim}}; font-family: "{{fonts.mono}}"; }

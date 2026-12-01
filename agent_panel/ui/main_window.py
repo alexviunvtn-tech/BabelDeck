@@ -10,7 +10,7 @@ from agent_panel.workspace import Workspace
 
 from .activity_view import ActivityView
 from .brief_editor import BriefEditor
-from .channel_view import ChannelView
+from .chat_feed_view import ChatFeedView
 from .dialogs import NewChatDialog, NewProjectDialog, SettingsDialog, confirm_delete
 from .search_view import SearchView
 from .sidebar import Sidebar
@@ -31,10 +31,10 @@ class MainWindow(QMainWindow):
         self.theme = theme
         self.workspace = workspace
         self._themes_dir = themes_dir
-        self._feed_views: dict[int, ChannelView] = {}  # thread_id -> its feed
+        self._feed_views: dict[int, ChatFeedView] = {}  # chat_id -> its feed
         self._panes: list[ThreadPane] = []  # oldest first
         self._split_next = False
-        self._dialogs: dict[tuple[str, int], QWidget] = {}  # ('brief', project_id) | ('tasks', thread_id) -> dialog
+        self._dialogs: dict[tuple[str, int], QWidget] = {}  # ('brief:project' | 'brief:chat' | 'tasks', id)
 
         self.sidebar = Sidebar(theme)
         self.center = QStackedWidget()
@@ -97,7 +97,7 @@ class MainWindow(QMainWindow):
 
     def show_chat(self, chat_id: int) -> None:
         if chat_id not in self._feed_views:
-            view = ChannelView(chat_id, self.store, self.workspace, self.theme)
+            view = ChatFeedView(chat_id, self.store, self.workspace, self.theme)
             view.thread_requested.connect(self.open_thread)
             view.brief_requested.connect(self.open_brief)
             view.tasks_requested.connect(self.open_tasks)
@@ -106,12 +106,12 @@ class MainWindow(QMainWindow):
             self.center.addWidget(view)
         self.center.setCurrentWidget(self._feed_views[chat_id])
 
-    def feed_view(self, chat_id: int) -> ChannelView | None:
+    def feed_view(self, chat_id: int) -> ChatFeedView | None:
         return self._feed_views.get(chat_id)
 
-    def open_brief(self, project_id: int) -> None:
-        self._open_dialog(("brief", project_id),
-                          lambda: BriefEditor(project_id, self.store, self.workspace, self.theme, self))
+    def open_brief(self, owner: str, owner_id: int) -> None:
+        self._open_dialog((f"brief:{owner}", owner_id),
+                          lambda: BriefEditor(owner, owner_id, self.store, self.workspace, self.theme, self))
 
     def open_tasks(self, chat_id: int) -> None:
         def make():
@@ -198,7 +198,7 @@ class MainWindow(QMainWindow):
     def project_action(self, project_id: int, action: str) -> None:
         project = self.store.project(project_id)
         if action == "brief":
-            self.open_brief(project_id)
+            self.open_brief("project", project_id)
             return
         if action == "rename":
             name = self.ask_text("Rename project", "Name:", project.name)
@@ -222,11 +222,14 @@ class MainWindow(QMainWindow):
         """Closes the project's panes, threads, feeds and dialogs (archive and delete)."""
         for chat in self.store.chats(project_id, include_archived=True):
             self._put_away_chat(chat.id)
-        if ("brief", project_id) in self._dialogs:
-            self._dialogs.pop(("brief", project_id)).close()
+        if ("brief:project", project_id) in self._dialogs:
+            self._dialogs.pop(("brief:project", project_id)).close()
 
     def chat_action(self, chat_id: int, action: str) -> None:
         chat = self.store.chat(chat_id)
+        if action == "brief":
+            self.open_brief("chat", chat_id)
+            return
         if action == "rename":
             title = self.ask_text("Rename chat", "Title:", chat.title)
             if title:
@@ -253,8 +256,9 @@ class MainWindow(QMainWindow):
             self.close_pane(thread.id)
             self.workspace.close_thread(thread.id)
             self.sidebar.forget_thread(thread.id)
-        if ("tasks", chat_id) in self._dialogs:
-            self._dialogs.pop(("tasks", chat_id)).close()
+        for key in (("tasks", chat_id), ("brief:chat", chat_id)):
+            if key in self._dialogs:
+                self._dialogs.pop(key).close()
         view = self._feed_views.pop(chat_id, None)
         if view is not None:
             if self.center.currentWidget() is view:

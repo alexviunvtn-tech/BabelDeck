@@ -1,4 +1,5 @@
-"""A chat: header with Brief, Tasks, project bookmarks; the feed of orders, notes and results; the composer.
+"""A chat (a topic inside a project): header with both briefs, Tasks, the project's bookmarks; the feed of
+orders, notes and results; the composer.
 '@claude …' / '@agy …' as the first word opens a thread; any other message is a note for Master."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
@@ -24,15 +25,20 @@ def _text(name: str, text: str) -> QLabel:
     return label
 
 
-class ChannelHeader(QFrame):
+class ChatHeader(QFrame):
     def __init__(self, theme: Theme):
         super().__init__()
-        self.setObjectName("ChannelHeader")
+        self.setObjectName("ChatHeader")
         self.title = QLabel()
-        self.title.setObjectName("ChannelTitle")
-        self.brief_button = QPushButton("Brief")
-        self.brief_button.setObjectName("BriefButton")
-        self.brief_button.setIcon(theme.icon("brief"))
+        self.title.setObjectName("ChatTitle")
+        self.path = QLabel()
+        self.path.setObjectName("ChatPath")
+        self.chat_brief_button = QPushButton("Chat brief")
+        self.chat_brief_button.setObjectName("ChatBriefButton")
+        self.chat_brief_button.setIcon(theme.icon("brief"))
+        self.project_brief_button = QPushButton("Project brief")
+        self.project_brief_button.setObjectName("ProjectBriefButton")
+        self.project_brief_button.setIcon(theme.icon("project"))
         self.tasks_button = QPushButton("Tasks")
         self.tasks_button.setObjectName("TasksButton")
         self.tasks_button.setIcon(theme.icon("task"))
@@ -40,31 +46,35 @@ class ChannelHeader(QFrame):
         self.new_thread_button.setObjectName("NewThreadButton")
         self.new_thread_button.setIcon(theme.icon("thread"))
         self.bookmarks_slot = QHBoxLayout()  # the bookmarks bar goes here
+        names = QVBoxLayout()
+        names.addWidget(self.title)
+        names.addWidget(self.path)
         top = QHBoxLayout()
-        top.addWidget(self.title, 1)
-        for b in (self.brief_button, self.tasks_button, self.new_thread_button):
+        top.addLayout(names, 1)
+        for b in (self.chat_brief_button, self.project_brief_button, self.tasks_button, self.new_thread_button):
             top.addWidget(b)
         lay = QVBoxLayout(self)
         lay.addLayout(top)
         lay.addLayout(self.bookmarks_slot)
 
 
-class ChannelView(QWidget):
+class ChatFeedView(QWidget):
     thread_requested = Signal(int)  # thread_id
-    brief_requested = Signal(int)  # project_id
+    brief_requested = Signal(str, int)  # "chat" | "project", its id
     tasks_requested = Signal(int)  # chat_id
     hint = Signal(str)  # a short message for the status bar
 
     def __init__(self, chat_id: int, store: Store, workspace: Workspace, theme: Theme):
         super().__init__()
-        self.setObjectName("ChannelView")
+        self.setObjectName("ChatFeedView")
         self.chat_id = chat_id
         self.project_id = store.chat(chat_id).project_id
         self._store, self._ws, self._theme = store, workspace, theme
         self._next_choice = None  # model and effort picked in New thread, for the order it puts in the composer
 
-        self.header = ChannelHeader(theme)
-        self.header.brief_button.clicked.connect(lambda: self.brief_requested.emit(self.project_id))
+        self.header = ChatHeader(theme)
+        self.header.chat_brief_button.clicked.connect(lambda: self.brief_requested.emit("chat", chat_id))
+        self.header.project_brief_button.clicked.connect(lambda: self.brief_requested.emit("project", self.project_id))
         self.header.tasks_button.clicked.connect(lambda: self.tasks_requested.emit(chat_id))
         self.header.new_thread_button.clicked.connect(self._new_thread)
         self.bookmarks = BookmarksBar(self.project_id, store, theme)
@@ -72,7 +82,7 @@ class ChannelView(QWidget):
         self.header.bookmarks_slot.addWidget(self.bookmarks)
 
         self.feed_widget = QWidget()
-        self.feed_widget.setObjectName("ChannelFeed")
+        self.feed_widget.setObjectName("ChatFeed")
         self._feed = QVBoxLayout(self.feed_widget)
         self._feed.addStretch(1)
         self._scroll = QScrollArea()
@@ -98,9 +108,9 @@ class ChannelView(QWidget):
     def refresh(self) -> None:
         if not self._store.chat_exists(self.chat_id):
             return  # deleted; the window drops this view
-        ch = self._store.project(self.project_id)
-        self.header.title.setText(f"# {ch.name}")
-        self.header.title.setToolTip(str(ch.path))
+        project, chat = self._store.project(self.project_id), self._store.chat(self.chat_id)
+        self.header.title.setText(f"{project.name} / # {chat.title}")
+        self.header.path.setText(str(project.path))
         open_tasks = [t for t in self._store.tasks(chat_id=self.chat_id) if t.status != "done"]
         self.header.tasks_button.setText(f"Tasks ({len(open_tasks)})")
         while self._feed.count() > 1:  # keep the stretch at the end
@@ -123,7 +133,8 @@ class ChannelView(QWidget):
 
     def completions(self) -> list[str]:
         agents = [f"@{a}" for a in dict.fromkeys(AGENT_ALIASES.values())]
-        return agents + [f"#{t.id} {t.title}" for t in self._store.threads(self.chat_id)]
+        chats = sorted(self._store.chats(self.project_id), key=lambda c: c.id != self.chat_id)  # this chat first
+        return agents + [f"#{t.id} {c.title} · {t.title}" for c in chats for t in self._store.threads(c.id)]
 
     # ------------------------------------------------------------ feed items
 

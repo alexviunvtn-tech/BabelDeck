@@ -16,7 +16,7 @@ from agent_panel.orders import (AGENT_LABELS, OrderError, build_prompt, check_re
                                 thread_summary_en)
 from agent_panel.store import Chat, Project, Store, Thread
 from agent_panel.translate.worker import TranslationWorker
-from agent_panel.ui.chat_view import ChatView
+from agent_panel.ui.chat_view import ThreadView
 from agent_panel.ui.composer import Composer
 from agent_panel.ui.permission_card import PermissionCard
 from agent_panel.ui.theme import Theme
@@ -55,7 +55,7 @@ class ThreadController(QObject):
         self._resuming = False  # a saved session id was used and the agent has not confirmed it yet
         self._status = "idle"
 
-        self.view = ChatView(theme)
+        self.view = ThreadView(theme)
         self.composer = Composer(store, theme, validate=self.validate)
         self.widget = QWidget()
         self.widget.setObjectName("ChatPage")
@@ -118,7 +118,7 @@ class ThreadController(QObject):
             order = parse_order(text_ru)
             if order.agent is not None and order.agent != self.thread.agent:
                 return (f"This thread belongs to {AGENT_LABELS[self.thread.agent]}. "
-                        f"Mention @{order.agent} in the channel to start a new thread.")
+                        f"Mention @{order.agent} in the chat to start a new thread.")
             check_refs(order, self._store, self.project.id)
         except OrderError as e:
             return str(e)
@@ -252,7 +252,7 @@ class ThreadController(QObject):
         elif isinstance(e, AgentFailed):
             self._add("error", e.message)
             if self._resuming:
-                self._add("notice", "Could not resume the saved session. Start a New thread in this channel "
+                self._add("notice", "Could not resume the saved session. Start a New thread in this chat "
                                     "for a fresh session.")
             self._last_agent = None  # a later turn's tokens must not land on this turn's reply
             self._turn_over()

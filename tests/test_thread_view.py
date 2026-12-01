@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from agent_panel.store import Message
-from agent_panel.ui.chat_view import ChatView
+from agent_panel.ui.chat_view import ThreadView
 from agent_panel.ui.theme import load_theme
 
 
@@ -10,7 +10,7 @@ def msg(id, role, ru=None, en=None, tin=None, tout=None, model=None, effort=None
 
 
 def view(qtbot):
-    v = ChatView(load_theme("default"))
+    v = ThreadView(load_theme("default"))
     qtbot.addWidget(v)
     return v
 

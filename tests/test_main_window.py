@@ -4,7 +4,7 @@ import pytest
 
 from agent_panel.store import Store
 from agent_panel.translate.worker import TranslationWorker
-from agent_panel.ui.channel_view import ChannelView
+from agent_panel.ui.chat_feed_view import ChatFeedView
 from agent_panel.ui.main_window import MainWindow
 from agent_panel.ui.theme import load_theme
 from agent_panel.workspace import Workspace
@@ -86,11 +86,11 @@ def test_close_pane(env):
     assert w.pane_ids() == [a.id]
 
 
-def test_channel_selected_shows_channel_view(env, qtbot):
+def test_project_selected_shows_chat_feed(env, qtbot):
     w, store, ws, ch, (a, b, c) = env
     w.sidebar.select_project(ch.project_id)
     view = w.center.currentWidget()
-    assert isinstance(view, ChannelView) and view.chat_id == ch.id
+    assert isinstance(view, ChatFeedView) and view.chat_id == ch.id
     view.thread_requested.emit(b.id)
     assert w.pane_ids() == [b.id]
 
@@ -112,21 +112,21 @@ def test_brief_button_opens_editor(env):
     from agent_panel.ui.brief_editor import BriefEditor
     w, store, ws, ch, _ = env
     w.show_chat(ch.id)
-    w.feed_view(ch.id).header.brief_button.click()
+    w.feed_view(ch.id).header.project_brief_button.click()
     [ed] = [d for d in w.findChildren(BriefEditor) if d.isVisible()]
-    assert ed.project_id == ch.project_id
-    w.feed_view(ch.id).header.brief_button.click()  # a second click raises the same editor
+    assert (ed.owner, ed.owner_id) == ("project", ch.project_id)
+    w.feed_view(ch.id).header.project_brief_button.click()  # a second click raises the same editor
     assert len([d for d in w.findChildren(BriefEditor) if d.isVisible()]) == 1
 
 
 def test_brief_editor_reopens_after_close(env, qtbot):
     from agent_panel.ui.brief_editor import BriefEditor
     w, store, ws, ch, _ = env
-    w.open_brief(ch.id)
+    w.open_brief("project", ch.project_id)
     [ed] = [d for d in w.findChildren(BriefEditor) if d.isVisible()]
     ed.reject()  # Close: deleted later
     qtbot.wait(50)
-    w.open_brief(ch.id)
+    w.open_brief("project", ch.project_id)
     assert len([d for d in w.findChildren(BriefEditor) if d.isVisible()]) == 1
 
 
@@ -168,7 +168,7 @@ def test_search_from_sidebar(env, qtbot):
     view.thread_requested.emit(b.id)
     assert w.pane_ids() == [b.id]
     view.project_requested.emit(ch.project_id)
-    assert isinstance(w.center.currentWidget(), ChannelView)
+    assert isinstance(w.center.currentWidget(), ChatFeedView)
     assert w.sidebar.current_project() == ch.project_id
 
 
@@ -207,12 +207,19 @@ def test_add_project_and_chat_from_sidebar(env, monkeypatch, tmp_path):
 
 def test_chat_actions_from_sidebar(env, monkeypatch):
     from agent_panel.ui import dialogs
+    from agent_panel.ui.brief_editor import BriefEditor
     w, store, ws, ch, (a, b, c) = env
     phase = ws.add_chat(ch.project_id, "Phase 1")
     w.sidebar.reload(store)
     monkeypatch.setattr(w, "ask_text", lambda *args: "Phase 2")
     w.sidebar.chat_action.emit(phase.id, "rename")
     assert store.chat(phase.id).title == "Phase 2"
+    w.sidebar.chat_action.emit(phase.id, "brief")
+    [ed] = [d for d in w.findChildren(BriefEditor) if d.isVisible()]
+    assert (ed.owner, ed.owner_id) == ("chat", phase.id)
+    w.sidebar.project_action.emit(ch.project_id, "brief")
+    assert sorted((d.owner, d.owner_id) for d in w.findChildren(BriefEditor) if d.isVisible()) == [
+        ("chat", phase.id), ("project", ch.project_id)]
     w.open_thread(a.id)
     w.show_chat(ch.id)
     w.sidebar.chat_action.emit(ch.id, "archive")

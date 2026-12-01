@@ -5,9 +5,9 @@ from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
 from agent_panel.agents.models import Choice
 from agent_panel.store import Store
-from agent_panel.ui import channel_view
+from agent_panel.ui import chat_feed_view
 from agent_panel.translate.worker import TranslationWorker
-from agent_panel.ui.channel_view import ChannelView
+from agent_panel.ui.chat_feed_view import ChatFeedView
 from agent_panel.ui.theme import load_theme
 from agent_panel.workspace import Workspace
 from conftest import FakeTranslator
@@ -22,9 +22,9 @@ def env(qtbot, tmp_path):
     worker.start()
     sessions = []
 
-    def session_factory(chat, _store):
-        def make(chat_id, cwd, sid):
-            s = FakeSession(chat_id, cwd, sid, REPLY)
+    def session_factory(thread, _store):
+        def make(thread_id, cwd, sid):
+            s = FakeSession(thread_id, cwd, sid, REPLY)
             sessions.append(s)
             return s
         return make
@@ -33,7 +33,7 @@ def env(qtbot, tmp_path):
     ch = store.add_chat(store.add_project("game", Path("E:/Game")).id, "General")
 
     def view():
-        v = ChannelView(ch.id, store, ws, load_theme("default"))
+        v = ChatFeedView(ch.id, store, ws, load_theme("default"))
         qtbot.addWidget(v)
         return v
 
@@ -46,16 +46,53 @@ def items(view, name):
     return [w for w in view.feed_widget.findChildren(QWidget, name)]
 
 
-def test_header_shows_channel(env):
+def test_header_shows_project_and_chat(env):
     store, ws, ch, view, _ = env
+    store.rename_chat(ch.id, "Phase 1")
     v = view()
-    assert v.objectName() == "ChannelView"
-    header = v.findChild(QWidget, "ChannelHeader")
-    assert header.findChild(QLabel, "ChannelTitle").text() == "# game"
-    assert header.findChild(QLabel, "ChannelTitle").toolTip() == str(Path("E:/Game"))
-    for name in ("BriefButton", "TasksButton", "NewThreadButton"):
-        assert header.findChild(QPushButton, name) is not None
+    assert v.objectName() == "ChatFeedView"
+    header = v.findChild(QWidget, "ChatHeader")
+    assert header.findChild(QLabel, "ChatTitle").text() == "game / # Phase 1"
+    assert header.findChild(QLabel, "ChatPath").text() == str(Path("E:/Game"))
+    for name, text in (("ChatBriefButton", "Chat brief"), ("ProjectBriefButton", "Project brief"),
+                       ("TasksButton", "Tasks (0)"), ("NewThreadButton", "New thread")):
+        assert header.findChild(QPushButton, name).text() == text
     assert v.header.bookmarks_slot is not None
+
+
+def test_two_brief_buttons_open_right_owner(env, qtbot):
+    store, ws, ch, view, _ = env
+    store.add_project("first", Path("."))  # keeps chat and project ids apart
+    v = view()
+    with qtbot.waitSignal(v.brief_requested, timeout=1000) as sig:
+        v.header.chat_brief_button.click()
+    assert sig.args == ["chat", ch.id]
+    with qtbot.waitSignal(v.brief_requested, timeout=1000) as sig:
+        v.header.project_brief_button.click()
+    assert sig.args == ["project", ch.project_id]
+
+
+def test_completer_threads_whole_project_current_chat_first(env):
+    store, ws, ch, view, _ = env
+    store.rename_chat(ch.id, "Phase 1")
+    design = store.add_chat(ch.project_id, "Design doc")
+    doc = store.add_thread(design.id, "дизайн", "claude")
+    impl = store.add_thread(ch.id, "реализация", "agy")
+    store.add_thread(store.add_chat(store.add_project("x", Path(".")).id, "General").id, "чужой", "claude")
+    v = view()
+    assert v.composer.completion_items() == ["@claude", "@agy", f"#{impl.id} Phase 1 · реализация",
+                                             f"#{doc.id} Design doc · дизайн"]
+
+
+def test_order_may_ref_thread_of_other_chat(env, qtbot):
+    store, ws, ch, view, sessions = env
+    design = store.add_chat(ch.project_id, "Design doc")
+    doc = store.add_thread(design.id, "doc", "claude")
+    store.add_message(doc.id, "agent", text_en="Spec is in Docs/")
+    v = view()
+    v.composer.send_requested.emit("audit, see", f"@agy проверь #{doc.id}")
+    qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
+    assert f"Context from thread #{doc.id} (Claude Code):\nSpec is in Docs/" in sessions[0].sent[0]
 
 
 def test_feed_renders_kinds(env):
@@ -148,12 +185,12 @@ def test_completer_offers_agents_and_threads(env):
     store, ws, ch, view, _ = env
     chat = store.add_thread(ch.id, "Fix wheel", "claude")
     v = view()
-    assert v.composer.completion_items() == ["@claude", "@agy", f"#{chat.id} Fix wheel"]
+    assert v.composer.completion_items() == ["@claude", "@agy", f"#{chat.id} General · Fix wheel"]
     v.composer.edit.setPlainText("смотри #")
     cursor = v.composer.edit.textCursor()
     cursor.movePosition(cursor.MoveOperation.End)
     v.composer.edit.setTextCursor(cursor)
-    v.composer.insert_completion(f"#{chat.id} Fix wheel")
+    v.composer.insert_completion(f"#{chat.id} General · Fix wheel")
     assert v.composer.edit.toPlainText() == f"смотри #{chat.id} "
     v.composer.edit.setPlainText("@cl")
     v.composer.edit.setTextCursor(v.composer.edit.textCursor())
@@ -213,7 +250,7 @@ def test_new_thread_pick_only_for_its_agent(env, monkeypatch):
         def choice(self):
             return Choice("opus", "high")
 
-    monkeypatch.setattr(channel_view, "NewThreadDialog", Dialog)
+    monkeypatch.setattr(chat_feed_view, "NewThreadDialog", Dialog)
     monkeypatch.setattr(v.composer, "send", lambda: None)  # Master cancels the preview
     v._new_thread()
     v._post("@agy go", "@agy иди")  # then types an order to another agent by hand

@@ -212,7 +212,7 @@ def test_other_agent_mention_inside_thread_blocked(env, qtbot):
     ctrl.composer.send_button.click()
     assert not ctrl.composer.hint_label.isHidden()
     assert ctrl.composer.hint_label.text() == ("This thread belongs to Claude Code. "
-                                               "Mention @agy in the channel to start a new thread.")
+                                               "Mention @agy in the chat to start a new thread.")
     assert ctrl.composer.edit.toPlainText() == "@agy сделай"
     assert sessions[0].sent == ["fix"]
     ctrl.composer.edit.setPlainText("#999 глянь")

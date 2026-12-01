@@ -1,10 +1,11 @@
-"""Project brief: written in Russian (Markdown), translated once, put at the start of every new thread."""
+"""Project or chat brief: written in Russian (Markdown), translated once, put at the start of every new thread
+(the project brief first, then the chat brief)."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from agent_panel.store import Store
-from agent_panel.workspace import Workspace
+from agent_panel.workspace import BriefOwner, Workspace
 
 from .theme import Theme
 
@@ -13,17 +14,25 @@ _STATUS = {"empty": "No brief yet", "translating": "Translating…", "translated
 
 
 class BriefEditor(QDialog):
-    def __init__(self, project_id: int, store: Store, workspace: Workspace, theme: Theme,
+    def __init__(self, owner: BriefOwner, owner_id: int, store: Store, workspace: Workspace, theme: Theme,
                  parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("BriefEditor")
-        self.setWindowTitle(f"Brief — # {store.project(project_id).name}")
-        self.project_id = project_id
+        self.owner, self.owner_id = owner, owner_id
         self._ws = workspace
+        if owner == "project":
+            row = store.project(owner_id)
+            self.setWindowTitle(f"Project brief — {row.name}")
+            hint = "Goals, rules, key paths… Every new thread starts with this brief."
+        else:
+            row = store.chat(owner_id)
+            self.setWindowTitle(f"Chat brief — {store.project(row.project_id).name} / {row.title}")
+            hint = ("What this chat is about: goals, scope, done criteria… "
+                    "Every new thread in this chat starts with it, after the project brief.")
 
-        self.text = QPlainTextEdit(store.project(project_id).brief_ru)
+        self.text = QPlainTextEdit(row.brief_ru)
         self.text.setObjectName("BriefText")
-        self.text.setPlaceholderText("Goals, rules, key paths… Every new thread starts with this brief.")
+        self.text.setPlaceholderText(hint)
         self.preview = QLabel()
         self.preview.setObjectName("BriefPreview")
         self.preview.setTextFormat(Qt.MarkdownText)
@@ -58,17 +67,17 @@ class BriefEditor(QDialog):
 
     def save(self) -> None:
         """Stays open: the status line shows when the translation is ready."""
-        self._ws.save_brief("project", self.project_id, self.text.toPlainText().strip())
+        self._ws.save_brief(self.owner, self.owner_id, self.text.toPlainText().strip())
 
     def _update_preview(self) -> None:
         self.preview.setText(self.text.toPlainText())
 
     def _on_brief_changed(self, owner: str, owner_id: int) -> None:
-        if (owner, owner_id) == ("project", self.project_id):
+        if (owner, owner_id) == (self.owner, self.owner_id):
             self._update_status()
 
     def _update_status(self) -> None:
-        state = self._ws.brief_state("project", self.project_id)
+        state = self._ws.brief_state(self.owner, self.owner_id)
         self.status.setText(_STATUS[state])
         self.status.setProperty("state", state)
         self.status.style().unpolish(self.status)

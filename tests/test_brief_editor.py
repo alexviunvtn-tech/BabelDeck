@@ -20,7 +20,7 @@ def env(qtbot, tmp_path):
     ws = Workspace(store, worker, load_theme("default"))
     ch = store.add_project("game", Path("."))
     store.set_project_brief(ch.id, "Цели")
-    ed = BriefEditor(ch.id, store, ws, load_theme("default"))
+    ed = BriefEditor("project", ch.id, store, ws, load_theme("default"))
     qtbot.addWidget(ed)
     yield ed, store, ws, ch
     ws.shutdown()
@@ -30,7 +30,7 @@ def env(qtbot, tmp_path):
 def test_loads_brief_with_placeholder(env):
     ed, store, ws, ch = env
     text = ed.findChild(QPlainTextEdit, "BriefText")
-    assert ed.objectName() == "BriefEditor"
+    assert ed.objectName() == "BriefEditor" and ed.windowTitle() == "Project brief — game"
     assert text.toPlainText() == "Цели"
     assert text.placeholderText() == "Goals, rules, key paths… Every new thread starts with this brief."
 
@@ -61,3 +61,20 @@ def test_status_reflects_translation_state(env, monkeypatch):
         monkeypatch.setattr(ws, "brief_state", lambda _owner, _id, s=state: s)
         ws.brief_changed.emit("project", ch.id)
         assert status.text() == text and status.property("state") == state
+
+
+def test_chat_brief_owner(env, qtbot):
+    ed, store, ws, ch = env
+    chat = store.add_chat(ch.id, "Phase 1")
+    store.set_chat_brief(chat.id, "фаза")
+    c = BriefEditor("chat", chat.id, store, ws, load_theme("default"))
+    qtbot.addWidget(c)
+    assert c.windowTitle() == "Chat brief — game / Phase 1"
+    text = c.findChild(QPlainTextEdit, "BriefText")
+    assert text.toPlainText() == "фаза"
+    assert text.placeholderText() == ("What this chat is about: goals, scope, done criteria… "
+                                      "Every new thread in this chat starts with it, after the project brief.")
+    text.setPlainText("фаза 2")
+    c.save_button.click()
+    assert store.chat(chat.id).brief_ru == "фаза 2" and store.project(ch.id).brief_ru == "Цели"
+    qtbot.waitUntil(lambda: c.findChild(QLabel, "BriefStatus").text() == "Translated", timeout=3000)

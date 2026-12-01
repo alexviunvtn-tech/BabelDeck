@@ -1,4 +1,4 @@
-"""Message feed of one chat. Agent replies are shown in Russian, the English original folds out."""
+"""Message feed of one thread. Agent replies are shown in Russian, the English original folds out."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
@@ -61,10 +61,10 @@ class _Bubble(QFrame):
         self.toggle.setText("Show original" if self.original.isHidden() else "Hide original")
 
 
-class ChatView(QWidget):
+class ThreadView(QWidget):
     def __init__(self, theme: Theme):
         super().__init__()
-        self.setObjectName("ChatView")
+        self.setObjectName("ThreadView")
         self._theme = theme
         self._items: dict[int, QWidget] = {}
         self._feed = QWidget()
