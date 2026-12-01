@@ -1,4 +1,4 @@
-"""Import sessions: Claude Code and Antigravity sessions found on disk, grouped by folder, each with its own target
+"""Import sessions: Claude Code sessions found on disk, grouped by folder, each with its own target
 chat. The agents' files are only read; the import itself runs in the background (Workspace.import_sessions)."""
 import threading
 from datetime import datetime
@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from agent_panel.importers import FoundSession, find_sessions
@@ -17,7 +17,7 @@ from .theme import Theme
 
 IMPORTED = "Imported"
 NEW_CHAT = "New chat…"
-OPEN_TIP = "Close it in Claude Code / Antigravity before you write here."
+OPEN_TIP = "Close it in Claude Code before you write here."
 
 
 class ImportDialog(QDialog):
@@ -25,7 +25,7 @@ class ImportDialog(QDialog):
 
     def __init__(self, store: Store, workspace: Workspace, theme: Theme, project_id: int | None = None,
                  parent: QWidget | None = None,
-                 finder: Callable[[set[str], datetime], list[FoundSession]] | None = None,
+                 finder: Callable[[datetime], list[FoundSession]] | None = None,
                  now: Callable[[], datetime] = datetime.now):
         super().__init__(parent)
         self.setObjectName("ImportDialog")
@@ -33,24 +33,16 @@ class ImportDialog(QDialog):
         self.resize(900, 600)
         self._store, self._ws, self._theme = store, workspace, theme
         self._project_id, self._now = project_id, now
-        self._finder = finder or (lambda sources, at: find_sessions(sources, at))  # looked up at call time
+        self._finder = finder or (lambda at: find_sessions(at))  # looked up at call time
         self._sessions: list[FoundSession] = []
         self._manual: set[int] = set()  # session indexes whose Chat Master picked by hand
         self._total = 0
         self._running = False
 
-        self.source_claude = QCheckBox("Claude Code")
-        self.source_claude.setObjectName("ImportSourceClaude")
-        self.source_agy = QCheckBox("Antigravity")
-        self.source_agy.setObjectName("ImportSourceAgy")
-        for box in (self.source_claude, self.source_agy):
-            box.setChecked(True)
         rescan = QPushButton("Rescan")
         rescan.setObjectName("ImportRescan")
         rescan.clicked.connect(self.scan)
         top = QHBoxLayout()
-        for w in (self.source_claude, self.source_agy):
-            top.addWidget(w)
         top.addStretch(1)
         top.addWidget(rescan)
 
@@ -98,14 +90,13 @@ class ImportDialog(QDialog):
 
     def scan(self) -> None:
         """Looks for sessions in the background; reading the history waits for Import."""
-        sources = {a for a, box in (("claude", self.source_claude), ("agy", self.source_agy)) if box.isChecked()}
         self.status.setText("Scanning…")
         self.import_button.setEnabled(False)
         now = self._now()
 
         def run():
             try:
-                found = self._finder(sources, now)
+                found = self._finder(now)
             except Exception as e:  # a broken folder must not kill the dialog
                 found = [e]
             try:

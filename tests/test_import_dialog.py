@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QProgressBar, QPushButton, QTreeWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QProgressBar, QPushButton, QTreeWidget
 
 from agent_panel.importers import FoundSession, ImportedMessage
 from agent_panel.store import Store
@@ -16,15 +16,15 @@ from conftest import FakeTranslator
 NOW = datetime(2026, 12, 1, 12, 0)
 
 
-def found(agent, sid, folder, title, minutes_ago=60, count=3, open_now=False):
-    return FoundSession(agent, sid, Path(folder), title, NOW - timedelta(minutes=minutes_ago), count, open_now)
+def found(sid, folder, title, minutes_ago=60, count=3, open_now=False):
+    return FoundSession("claude", sid, Path(folder), title, NOW - timedelta(minutes=minutes_ago), count, open_now)
 
 
 SESSIONS = [
-    found("claude", "c1", "E:/Game", "Fix wheel", 10),
-    found("claude", "c2", "e:/game", "Design doc talk", 30),
-    found("agy", "a1", "E:/Game", "Shaders", 50, open_now=True),
-    found("claude", "c3", "E:/NewTool", "Start the tool", 20),
+    found("c1", "E:/Game", "Fix wheel", 10),
+    found("c2", "e:/game", "Design doc talk", 30),
+    found("a1", "E:/Game", "Shaders", 50, open_now=True),
+    found("c3", "E:/NewTool", "Start the tool", 20),
 ]
 
 
@@ -50,9 +50,9 @@ def env(qtbot, tmp_path):
     scans = []
 
     def make(sessions=SESSIONS, project_id=None):
-        def finder(sources, now):
-            scans.append(set(sources))
-            return [s for s in sessions if s.agent in sources]
+        def finder(now):
+            scans.append(now)
+            return list(sessions)
         d = ImportDialog(store, ws, load_theme("default"), project_id=project_id, finder=finder, now=lambda: NOW)
         qtbot.addWidget(d)
         qtbot.waitUntil(lambda: d.status.text() != "Scanning…", timeout=3000)
@@ -90,8 +90,6 @@ def check(d, sid, on=True):
 def test_tree_groups_by_folder_and_marks_existing_project(env, qtbot):
     store, ws, make, game, general, roadmap, read, scans = env
     d = make()
-    assert d.findChild(QCheckBox, "ImportSourceClaude").isChecked()
-    assert d.findChild(QCheckBox, "ImportSourceAgy").isChecked()
     game_row, new_row = folders(d)  # newest session first
     assert game_row.text(1) == "→ project Game (exists)" and game_row.childCount() == 3  # E:/Game and e:/game
     assert new_row.text(1) == "→ new project" and new_row.childCount() == 1
@@ -103,10 +101,9 @@ def test_tree_groups_by_folder_and_marks_existing_project(env, qtbot):
         "General", "Roadmap", "Imported", "New chat…"]
     assert chat_combo(d, "c1").currentText() == "Imported"
     assert [chat_combo(d, "c3").itemText(i) for i in range(chat_combo(d, "c3").count())] == ["Imported", "New chat…"]
-    d.findChild(QCheckBox, "ImportSourceAgy").setChecked(False)
-    d.findChild(QPushButton, "ImportRescan").click()  # rescans with Claude only
-    qtbot.waitUntil(lambda: scans[-1] == {"claude"} and d.status.text() != "Scanning…", timeout=3000)
-    assert folders(d)[0].childCount() == 2 and read == []  # scanning reads no history
+    d.findChild(QPushButton, "ImportRescan").click()
+    qtbot.waitUntil(lambda: len(scans) == 2 and d.status.text() != "Scanning…", timeout=3000)
+    assert folders(d)[0].childCount() == 3 and read == []  # scanning reads no history
 
 
 def test_already_imported_disabled(env):
@@ -189,12 +186,12 @@ def test_may_be_open_warning_shown(env):
     d = make()
     note = tree(d).itemWidget(session_row(d, "a1"), 3)
     assert note.objectName() == "ImportMayBeOpen" and note.text() == "may be open now"
-    assert "Close it in Claude Code / Antigravity before you write here." in note.toolTip()
+    assert "Close it in Claude Code before you write here." in note.toolTip()
     warning = d.findChild(QLabel, "ImportWarning")
     assert warning.isHidden()
     check(d, "a1")
     assert not warning.isHidden() and warning.text() == (
-        "Some sessions may be open now. Close it in Claude Code / Antigravity before you write here.")
+        "Some sessions may be open now. Close it in Claude Code before you write here.")
     check(d, "a1", False)
     assert warning.isHidden()
 
@@ -208,7 +205,7 @@ def test_project_menu_limits_to_its_folder(env):
 
 def test_import_runs_in_background_and_reports(env, qtbot):
     store, ws, make, game, general, *_ = env
-    sessions = SESSIONS + [found("claude", "bad", "E:/Game", "Broken", 5)]
+    sessions = SESSIONS + [found("bad", "E:/Game", "Broken", 5)]
     d = make(sessions)
     check(d, "c1")
     check(d, "bad")

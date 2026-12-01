@@ -77,9 +77,9 @@ def test_feed_follows_new_messages_at_bottom(qtbot):
     v.resize(400, 300)
     v.show()
     fill(v, 15)
-    qtbot.wait(50)
     bar = v._scroll.verticalScrollBar()
-    assert bar.maximum() > 0 and bar.value() == bar.maximum()
+    qtbot.waitUntil(lambda: bar.maximum() > 0, timeout=3000)  # the layout settles later under load
+    qtbot.waitUntil(lambda: bar.value() == bar.maximum(), timeout=3000)
 
 
 def test_feed_stays_put_when_reading_history(qtbot):

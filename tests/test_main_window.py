@@ -243,7 +243,7 @@ def test_import_menu_and_finish_opens_first_thread(env, qtbot, monkeypatch):
     w, store, ws, ch, chats = env
     from agent_panel.ui import import_dialog
     opened = []
-    monkeypatch.setattr(import_dialog, "find_sessions", lambda sources, now: [])
+    monkeypatch.setattr(import_dialog, "find_sessions", lambda now: [])
     file_menu = w.menuBar().actions()[0].menu()
     action = next(a for a in file_menu.actions() if a.text() == "Import sessions…")
     action.trigger()
