@@ -51,7 +51,7 @@ def test_confirm_delete_text(monkeypatch):
 
 
 def test_settings_dialog_saves(qtbot, store):
-    d = SettingsDialog(store)
+    d = SettingsDialog(store, installed=["opus"])
     qtbot.addWidget(d)
     assert d.theme_combo.findText("default") >= 0
     d.preview_check.setChecked(False)
@@ -61,7 +61,7 @@ def test_settings_dialog_saves(qtbot, store):
 
 
 def test_settings_dialog_claude_user_settings(qtbot, store):
-    d = SettingsDialog(store)
+    d = SettingsDialog(store, installed=["opus"])
     qtbot.addWidget(d)
     assert d.claude_settings_check.isChecked()  # on by default: behaves like Claude Code in a terminal
     d.claude_settings_check.setChecked(False)
@@ -70,9 +70,38 @@ def test_settings_dialog_claude_user_settings(qtbot, store):
 
 
 def test_settings_dialog_notifications(qtbot, store):
-    d = SettingsDialog(store)
+    d = SettingsDialog(store, installed=["opus"])
     qtbot.addWidget(d)
     assert d.notifications_check.isChecked()
     d.notifications_check.setChecked(False)
     d.accept()
     assert store.get_setting("notifications", "1") == "0"
+
+
+def test_settings_lists_only_installed_engines(qtbot, store):
+    store.set_setting("engine_en_ru", "opus")
+    d = SettingsDialog(store, installed=["opus", "tgemma4b"])
+    qtbot.addWidget(d)
+    for combo in (d.engine_ru_en, d.engine_en_ru):
+        assert [combo.itemData(i) for i in range(combo.count())] == ["opus", "tgemma4b"]
+        assert combo.itemText(1) == "TranslateGemma 4B"
+    assert d.engine_ru_en.objectName() == "EngineRuEn" and d.engine_en_ru.objectName() == "EngineEnRu"
+    assert d.engine_ru_en.currentData() == "tgemma4b"  # Master's default
+    assert d.engine_en_ru.currentData() == "opus"      # saved setting
+
+
+def test_settings_save_emits_change(qtbot, store):
+    d = SettingsDialog(store, installed=["opus", "tgemma4b"])
+    qtbot.addWidget(d)
+    d.engine_en_ru.setCurrentIndex(0)
+    with qtbot.waitSignal(d.translation_engines_changed, timeout=1000):
+        d.accept()
+    assert store.get_setting("engine_en_ru", "") == "opus"
+    assert store.get_setting("engine_ru_en", "") == "tgemma4b"
+
+
+def test_settings_unchanged_engines_emit_nothing(qtbot, store):
+    d = SettingsDialog(store, installed=["opus", "tgemma4b"])
+    qtbot.addWidget(d)
+    with qtbot.assertNotEmitted(d.translation_engines_changed):
+        d.accept()

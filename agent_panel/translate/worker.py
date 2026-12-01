@@ -7,6 +7,7 @@ from .engine import Translator
 from .pipeline import translate_text
 
 _STOP = object()
+_SWAP = object()
 
 
 class _Loop(QThread):
@@ -34,12 +35,19 @@ class TranslationWorker(QObject):
     def submit(self, job_id: str, text: str, src: str, dst: str) -> None:
         self._jobs.put((job_id, text, src, dst))
 
+    def set_translator(self, translator: Translator) -> None:
+        """Queued like a job: the running job finishes on the old translator, the next one uses the new."""
+        self._jobs.put((_SWAP, translator))
+
     def shutdown(self) -> None:
         self._jobs.put(_STOP)
         self._thread.wait()
 
     def _run(self) -> None:
         while (job := self._jobs.get()) is not _STOP:
+            if job[0] is _SWAP:
+                self._tr = job[1]
+                continue
             job_id, text, src, dst = job
             try:
                 self.done.emit(job_id, translate_text(self._tr, text, src, dst))

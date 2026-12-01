@@ -159,3 +159,25 @@ def test_visible_thread_is_not_notified(app, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: store.task_for_chat(chat.id).status == "needs_review", timeout=3000)
     qtbot.wait(50)
     assert shown == []
+
+
+def test_settings_engine_change_swaps_translator(app, qtbot, monkeypatch, tmp_path):
+    from agent_panel.app import connect_engine_switch
+    window, store, *_ = app
+
+    def fake_exec(dialog):
+        dialog.translation_engines_changed.emit()
+        return 1
+
+    monkeypatch.setattr(dialogs.SettingsDialog, "exec", fake_exec)
+    monkeypatch.setattr(dialogs, "installed_engines", lambda models_dir: ["opus"])
+
+    class Worker:
+        got = None
+
+        def set_translator(self, tr):
+            Worker.got = tr
+
+    connect_engine_switch(window, Worker(), store, tmp_path, make=lambda s, m: ("NEW", ["Engine X is not installed"]))
+    window.open_settings()
+    assert Worker.got == "NEW"

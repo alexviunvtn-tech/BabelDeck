@@ -55,17 +55,34 @@ class ModelIntegrityError(Exception):
         self.path = path
 
 
-_HASHES: dict[tuple[str, int, int], str] = {}
-
-
-def _sha256(path: Path) -> str:
-    """Hashed once per run while size and mtime stay the same: LLM models are gigabytes."""
-    # shortcut: a same-size edit that also restores mtime is missed until restart; fine for local files
-    st = path.stat()
-    key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
-    if key not in _HASHES:
-        _HASHES[key] = _hash_file(path)
-    return _HASHES[key]
+def _check_files(models_dir: Path, files: dict[str, str]) -> None:
+    """Each file must exist and match its manifest digest. Digests are cached in models/.hash-cache.json by
+    size and mtime: hashing the LLM models takes seconds on every start otherwise."""
+    # shortcut: a same-size edit that also restores mtime is missed; whoever can do that can edit manifest.json too
+    cache_path = models_dir / ".hash-cache.json"
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        cache = cache if isinstance(cache, dict) else {}
+    except (OSError, ValueError):
+        cache = {}
+    changed = False
+    try:
+        for rel, digest in files.items():
+            path = models_dir / rel
+            if not path.is_file():
+                raise ModelIntegrityError(path)
+            st = path.stat()
+            key = f"{rel}|{st.st_size}|{st.st_mtime_ns}"
+            if key not in cache:
+                cache[key], changed = _hash_file(path), True
+            if cache[key] != digest:
+                raise ModelIntegrityError(path)
+    finally:
+        if changed:
+            try:
+                cache_path.write_text(json.dumps(cache), encoding="utf-8")
+            except OSError:
+                pass  # no cache: the next start hashes again
 
 
 def _hash_file(path: Path) -> str:
@@ -82,10 +99,7 @@ def verify_models(models_dir: Path) -> None:
         files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
     except (OSError, ValueError, KeyError, TypeError):
         raise ModelIntegrityError(manifest) from None
-    for rel, digest in files.items():
-        path = models_dir / rel
-        if not path.is_file() or _sha256(path) != digest:
-            raise ModelIntegrityError(path)
+    _check_files(models_dir, files)
 
 
 def _llama_available() -> bool:
@@ -110,22 +124,23 @@ def verify_engine(models_dir: Path, engine_id: str) -> None:
         mine = {rel: d for rel, d in files.items() if rel == name or rel.startswith(name + "/")}
         if not mine:
             raise ModelIntegrityError(models_dir / name)
-        for rel, digest in mine.items():
-            path = models_dir / rel
-            if not path.is_file() or _sha256(path) != digest:
-                raise ModelIntegrityError(path)
+        _check_files(models_dir, mine)
+
+
+def engine_problem(models_dir: Path, engine_id: str) -> str | None:
+    """Why this engine cannot run, or None."""
+    from .engines import ENGINES
+
+    if ENGINES[engine_id].kind == "llama" and not _llama_available():
+        return "llama-cpp-python is not installed (pip install -e .[llm])"
+    try:
+        verify_engine(models_dir, engine_id)
+    except ModelIntegrityError as e:
+        return str(e)
+    return None
 
 
 def installed_engines(models_dir: Path) -> list[str]:
     from .engines import ENGINES
 
-    out = []
-    for engine_id, spec in ENGINES.items():
-        if spec.kind == "llama" and not _llama_available():
-            continue
-        try:
-            verify_engine(models_dir, engine_id)
-        except ModelIntegrityError:
-            continue
-        out.append(engine_id)
-    return out
+    return [e for e in ENGINES if engine_problem(models_dir, e) is None]

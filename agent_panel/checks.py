@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
 
-from agent_panel.translate.engine import verify_models
+from agent_panel.store import Store
+from agent_panel.translate.engine import engine_problem
+from agent_panel.translate.engines import ENGINES, chosen_engine
 from agent_panel.ui.theme import Theme
 
 
@@ -26,9 +28,13 @@ def _database(store_path: Path) -> CheckResult:
     return CheckResult("DATABASE", result == "ok", store_path.name if result == "ok" else result)
 
 
-def _models(models_dir: Path) -> CheckResult:
-    verify_models(models_dir)
-    return CheckResult("TRANSLATOR MODELS", True, "opus-mt ru-en, en-ru")
+def _translator(name: str, store_path: Path, models_dir: Path, pair) -> CheckResult:
+    engine_id = chosen_engine(Store(store_path), pair)
+    problem = engine_problem(models_dir, engine_id)
+    if problem is None:
+        return CheckResult(name, True, ENGINES[engine_id].label)
+    fallback = "using opus-mt" if engine_id != "opus" and engine_problem(models_dir, "opus") is None else         "messages can only be sent as is"
+    return CheckResult(name, False, f"{ENGINES[engine_id].label}: {problem}; {fallback}")
 
 
 def _version(name: str, path: str | None) -> CheckResult:
@@ -56,7 +62,8 @@ def run_checks(store_path: Path, models_dir: Path, theme: Theme,
         return which("agy") or (str(fallback) if fallback.is_file() else None)
 
     steps = [("DATABASE", lambda: _database(store_path)),
-             ("TRANSLATOR MODELS", lambda: _models(models_dir)),
+             ("TRANSLATOR RU→EN", lambda: _translator("TRANSLATOR RU→EN", store_path, models_dir, ("ru", "en"))),
+             ("TRANSLATOR EN→RU", lambda: _translator("TRANSLATOR EN→RU", store_path, models_dir, ("en", "ru"))),
              ("CLAUDE CODE", lambda: _version("CLAUDE CODE", which("claude"))),
              ("ANTIGRAVITY CLI", lambda: _version("ANTIGRAVITY CLI", agy_path())),
              ("THEME", lambda: _theme(theme))]

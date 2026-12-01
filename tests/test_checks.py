@@ -7,13 +7,19 @@ from agent_panel.checks import CheckResult, run_checks
 from agent_panel.store import Store
 from agent_panel.ui.theme import load_theme
 
-NAMES = ["DATABASE", "TRANSLATOR MODELS", "CLAUDE CODE", "ANTIGRAVITY CLI", "THEME"]
+NAMES = ["DATABASE", "TRANSLATOR RU→EN", "TRANSLATOR EN→RU", "CLAUDE CODE", "ANTIGRAVITY CLI", "THEME"]
 
 
-def good_models(root: Path) -> Path:
-    (root / "m").mkdir()
-    (root / "m" / "a.bin").write_bytes(b"x")
-    (root / "m" / "manifest.json").write_text(json.dumps({"files": {"a.bin": hashlib.sha256(b"x").hexdigest()}}))
+def good_models(root: Path, files=("opus-mt-ru-en/model.bin", "opus-mt-en-ru/model.bin")) -> Path:
+    """opus-mt for both directions, chosen in the settings of the store at root/p.db."""
+    for rel in files:
+        (root / "m" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / "m" / rel).write_bytes(b"x")
+    digests = {rel: hashlib.sha256(b"x").hexdigest() for rel in files}
+    (root / "m" / "manifest.json").write_text(json.dumps({"files": digests}))
+    store = Store(root / "p.db")
+    store.set_setting("engine_ru_en", "opus")
+    store.set_setting("engine_en_ru", "opus")
     return root / "m"
 
 
@@ -61,7 +67,7 @@ def test_check_never_raises(tmp_path):
     r = by_name(run_checks(tmp_path / "p.db", tmp_path / "no-models", load_theme("default"), which=which,
                            home=tmp_path))
     assert list(r) == NAMES
-    assert not r["DATABASE"].ok and not r["TRANSLATOR MODELS"].ok and not r["CLAUDE CODE"].ok
+    assert not r["DATABASE"].ok and not r["TRANSLATOR RU→EN"].ok and not r["CLAUDE CODE"].ok
 
 
 def test_theme_warnings_are_ok_with_detail(tmp_path):
@@ -69,3 +75,15 @@ def test_theme_warnings_are_ok_with_detail(tmp_path):
     theme.warnings.append("missing icon send.svg, taken from default")
     r = by_name(run_checks(tmp_path / "p.db", tmp_path, theme, which=lambda n: None, home=tmp_path))
     assert r["THEME"].ok and "send.svg" in r["THEME"].detail
+
+
+def test_checks_report_engine_per_direction(tmp_path):
+    models = good_models(tmp_path, ("opus-mt-ru-en/model.bin", "opus-mt-en-ru/model.bin",
+                                    "opus-mt-tc-big-en-zle/model.bin", "opus-mt-tc-big-zle-en/model.bin"))
+    Store(tmp_path / "p.db").set_setting("engine_en_ru", "tcbig")
+    Store(tmp_path / "p.db").set_setting("engine_ru_en", "hymt2")  # not installed
+    r = by_name(run_checks(tmp_path / "p.db", models, load_theme("default"), which=lambda n: None, home=tmp_path))
+    assert r["TRANSLATOR EN→RU"].ok and r["TRANSLATOR EN→RU"].detail == "opus-mt tc-big"
+    assert not r["TRANSLATOR RU→EN"].ok
+    assert r["TRANSLATOR RU→EN"].detail.startswith("Hy-MT2 1.8B: ") and r["TRANSLATOR RU→EN"].detail.endswith(
+        "using opus-mt")

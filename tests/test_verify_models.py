@@ -108,3 +108,19 @@ def test_changed_file_rehashed(tmp_path):
     (tmp_path / "opus-mt-ru-en" / "model.bin").write_bytes(b"other content")
     with pytest.raises(ModelIntegrityError):
         verify_engine(tmp_path, "opus")
+
+
+def test_hash_cache_survives_restart(tmp_path, monkeypatch):
+    from agent_panel.translate import engine
+    make_engines(tmp_path)
+    engine.verify_engine(tmp_path, "opus")
+    monkeypatch.setattr(engine, "_HASHES", {}, raising=False)  # a new run: nothing in memory
+    monkeypatch.setattr(engine, "_hash_file", lambda p: pytest.fail(f"rehashed {p}"))
+    engine.verify_engine(tmp_path, "opus")  # size and mtime unchanged: digest from models/.hash-cache.json
+
+
+def test_broken_hash_cache_ignored(tmp_path):
+    from agent_panel.translate.engine import verify_engine
+    make_engines(tmp_path)
+    (tmp_path / ".hash-cache.json").write_text("not json", encoding="utf-8")
+    verify_engine(tmp_path, "opus")  # no raise

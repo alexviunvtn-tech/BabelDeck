@@ -1,11 +1,14 @@
 """New channel, New thread, delete confirmation and Settings dialogs."""
 from pathlib import Path
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QWidget)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
+                               QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QWidget)
 
-from agent_panel.paths import THEMES_DIR
+from agent_panel.paths import APP_ROOT, MODELS_DIR, THEMES_DIR
 from agent_panel.store import Store
+from agent_panel.translate.engine import installed_engines
+from agent_panel.translate.engines import ENGINES, SETTING_KEYS, chosen_engine, direction, report_speeds
 
 from .theme import Theme
 
@@ -87,7 +90,10 @@ def confirm_delete(parent: QWidget | None, what: str) -> bool:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, store: Store, themes_dir: Path = THEMES_DIR, parent: QWidget | None = None):
+    translation_engines_changed = Signal()
+
+    def __init__(self, store: Store, themes_dir: Path = THEMES_DIR, parent: QWidget | None = None,
+                 installed: list[str] | None = None):
         super().__init__(parent)
         self.setObjectName("SettingsDialog")
         self.setWindowTitle("Settings")
@@ -107,6 +113,27 @@ class SettingsDialog(QDialog):
         self.notifications_check = QCheckBox("Show notifications")
         self.notifications_check.setChecked(store.get_setting("notifications", "1") == "1")
         self.notifications_check.setToolTip("Windows notifications when a thread needs a permission answer or a review")
+        if installed is None:
+            installed = installed_engines(MODELS_DIR)
+        speeds = report_speeds(APP_ROOT / "Docs" / "translation-compare.md")
+        self._engine_combos = {}
+        for pair in SETTING_KEYS:
+            combo = QComboBox()
+            combo.setObjectName("EngineRuEn" if pair == ("ru", "en") else "EngineEnRu")
+            for engine_id in installed:
+                combo.addItem(ENGINES[engine_id].label, engine_id)
+                ms = speeds.get((engine_id, direction(pair)))
+                if ms is not None:
+                    combo.setItemData(combo.count() - 1, f"About {ms} ms per phrase (Docs/translation-compare.md)",
+                                      Qt.ToolTipRole)
+            current = chosen_engine(store, pair)
+            combo.setCurrentIndex(max(combo.findData(current if current in installed else "opus"), 0))
+            self._engine_combos[pair] = combo
+        self.engine_ru_en, self.engine_en_ru = self._engine_combos[("ru", "en")], self._engine_combos[("en", "ru")]
+        translation = QGroupBox("Translation")
+        translation_form = QFormLayout(translation)
+        translation_form.addRow("Your messages (ru → en)", self.engine_ru_en)
+        translation_form.addRow("Agent replies (en → ru)", self.engine_en_ru)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -116,6 +143,7 @@ class SettingsDialog(QDialog):
         form.addRow(self.preview_check)
         form.addRow(self.claude_settings_check)
         form.addRow(self.notifications_check)
+        form.addRow(translation)
         form.addRow(buttons)
 
     def accept(self) -> None:
@@ -124,4 +152,13 @@ class SettingsDialog(QDialog):
         self._store.set_setting("preview", "1" if self.preview_check.isChecked() else "0")
         self._store.set_setting("claude_user_settings", "1" if self.claude_settings_check.isChecked() else "0")
         self._store.set_setting("notifications", "1" if self.notifications_check.isChecked() else "0")
+        changed = False
+        for pair, combo in self._engine_combos.items():
+            engine_id = combo.currentData()
+            if engine_id is None:
+                continue
+            changed |= engine_id != chosen_engine(self._store, pair)
+            self._store.set_setting(SETTING_KEYS[pair], engine_id)
         super().accept()
+        if changed:
+            self.translation_engines_changed.emit()

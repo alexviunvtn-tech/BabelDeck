@@ -199,7 +199,7 @@ def clean_llm_output(raw: str, source: str) -> str
 - `dialogs.py` → `SettingsDialog`: группа **Translation** с двумя `QComboBox`: `Your messages (ru → en)` (objectName `EngineRuEn`) и `Agent replies (en → ru)` (objectName `EngineEnRu`). В списках только установленные движки, `label` + подсказка «скорость по отчёту сравнения, если он есть». При сохранении — `set_setting` и сигнал `translation_engines_changed` → `app.py` пересобирает `make_translator` и вызывает `worker.set_translator`. Перезапуск не нужен.
 - `checks.py`: проверка `TRANSLATOR MODELS` превращается в две строки: `TRANSLATOR RU→EN` и `TRANSLATOR EN→RU` — имя движка и `verify_engine`. Отсутствующий или откатившийся на opus движок → `[FAIL]` с причиной, запуск продолжается.
 
-- [ ] **Step 1: Тесты:**
+- [x] **Step 1: Тесты:**
   - `test_make_translator_uses_settings`;
   - `test_missing_engine_falls_back_to_opus_with_warning` (Review Focus 2);
   - `test_missing_llama_package_falls_back` (Review Focus 2);
@@ -207,7 +207,7 @@ def clean_llm_output(raw: str, source: str) -> str
   - `test_settings_lists_only_installed_engines`;
   - `test_settings_save_emits_change`;
   - `test_checks_report_engine_per_direction`.
-- [ ] **Step 2–4: FAIL → реализовать → PASS** (весь набор зелёный, включая `test_security_rules.py` с новым запретом `llama_cpp.server`).
+- [x] **Step 2–4: FAIL → реализовать → PASS** (весь набор зелёный, включая `test_security_rules.py` с новым запретом `llama_cpp.server`).
 - [ ] **Step 5: [Windows] Проверка Master:**
   1. заставка показывает две строки переводчика с выбранными движками;
   2. в **Settings** поменять движок ответов агента → следующий ответ переведён новым, без перезапуска;

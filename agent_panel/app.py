@@ -277,11 +277,28 @@ def session_factory(chat: Chat, store: Store) -> SessionFactory:
     return lambda chat_id, cwd, sid: ClaudeSession(chat_id, cwd, sid, user_settings=user_settings)
 
 
+def connect_engine_switch(window, worker, store, models_dir: Path, make=None) -> None:
+    """Settings → Translation changed: next job runs on the new engines, no restart."""
+    if make is None:
+        from agent_panel.translate.engines import make_translator as make
+
+    def switch():
+        try:
+            translator, warnings = make(store, models_dir)
+        except RuntimeError as e:
+            window.show_warnings([f"Translator models: {e}. Messages can only be sent as is."])
+            return
+        worker.set_translator(translator)
+        if warnings:
+            window.show_warnings(warnings)
+
+    window.translation_engines_changed.connect(switch)
+
+
 def main() -> int:
     from agent_panel.checks import run_checks
     from agent_panel.paths import DATA_DIR, MODELS_DIR, ensure_dirs
-    from agent_panel.translate.engine import CT2Translator, ModelIntegrityError, verify_models
-    from agent_panel.translate.engines import RoutedTranslator
+    from agent_panel.translate.engines import RoutedTranslator, engine_translators, make_translator
     from agent_panel.ui.main_window import MainWindow
     from agent_panel.ui.notifier import Notifier
     from agent_panel.ui.splash import BootSplash
@@ -302,16 +319,18 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(logo)))
     warnings = list(theme.warnings)
     try:
-        verify_models(MODELS_DIR)
-    except ModelIntegrityError as e:
+        translator, engine_warnings = make_translator(store, MODELS_DIR)
+        warnings += engine_warnings
+    except RuntimeError as e:  # jobs fail and the composer offers "Send as is"
         warnings.append(f"Translator models: {e}. Messages can only be sent as is.")
-    worker = TranslationWorker(RoutedTranslator({(s, d): CT2Translator(MODELS_DIR / f"opus-mt-{s}-{d}")
-                                                 for s, d in (("ru", "en"), ("en", "ru"))}))
+        translator = RoutedTranslator(engine_translators("opus", MODELS_DIR))
+    worker = TranslationWorker(translator)
     worker.start()
 
     workspace = Workspace(store, worker, theme)
     window = MainWindow(store, theme, workspace)
     window.show_warnings(warnings)
+    connect_engine_switch(window, worker, store, MODELS_DIR)
     window.attach_notifier(Notifier(theme, store, window.is_thread_visible))
 
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):

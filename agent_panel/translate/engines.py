@@ -28,6 +28,19 @@ ENGINES: dict[str, EngineSpec] = {e.id: e for e in [
 ]}
 
 
+DEFAULT_ROUTES: dict[tuple[Lang, Lang], str] = {("ru", "en"): "tgemma4b", ("en", "ru"): "tgemma4b"}  # Master, Task 4
+SETTING_KEYS: dict[tuple[Lang, Lang], str] = {("ru", "en"): "engine_ru_en", ("en", "ru"): "engine_en_ru"}
+
+
+def direction(pair: tuple[Lang, Lang]) -> str:
+    return f"{pair[0]} → {pair[1]}"
+
+
+def chosen_engine(store, pair: tuple[Lang, Lang]) -> str:
+    engine_id = store.get_setting(SETTING_KEYS[pair], DEFAULT_ROUTES[pair])
+    return engine_id if engine_id in ENGINES else DEFAULT_ROUTES[pair]
+
+
 class RoutedTranslator:
     """Sends each direction to its own engine."""
 
@@ -51,3 +64,42 @@ def engine_translators(engine_id: str, models_dir: Path) -> dict[tuple[Lang, Lan
     shared: dict[str, LlamaTranslator] = {}
     style = "translategemma" if engine_id == "tgemma4b" else "hymt2"
     return {pair: shared.setdefault(f, LlamaTranslator(models_dir / f, style)) for pair, f in spec.dirs.items()}
+
+
+def make_translator(store, models_dir: Path, installed: list[str] | None = None
+                    ) -> tuple["RoutedTranslator", list[str]]:
+    """Engine per direction from Settings (else DEFAULT_ROUTES); a missing one falls back to opus-mt with a
+    warning. Models load on the first translation. RuntimeError when even opus-mt is missing."""
+    from .engine import engine_problem
+
+    def ok(engine_id: str) -> bool:
+        return engine_id in installed if installed is not None else engine_problem(models_dir, engine_id) is None
+
+    routes, warnings, built = {}, [], {}
+    for pair in SETTING_KEYS:
+        engine_id = chosen_engine(store, pair)
+        if not ok(engine_id):
+            if engine_id == "opus" or not ok("opus"):
+                raise RuntimeError(f"No translator installed for {direction(pair)}")
+            label = ENGINES[engine_id].label
+            warnings.append(f"Engine {label} is not installed for {direction(pair)}: using opus-mt.")
+            engine_id = "opus"
+        if engine_id not in built:
+            built[engine_id] = engine_translators(engine_id, models_dir)
+        routes[pair] = built[engine_id][pair]
+    return RoutedTranslator(routes), warnings
+
+
+def report_speeds(report: Path) -> dict[tuple[str, str], int]:
+    """(engine id, "ru → en") -> average ms per phrase, from the summary of Docs/translation-compare.md."""
+    by_label = {e.label: e.id for e in ENGINES.values()}
+    try:
+        lines = report.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for line in lines:
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) == 6 and cells[0] in by_label and cells[3].isdigit():
+            out[(by_label[cells[0]], cells[1])] = int(cells[3])
+    return out

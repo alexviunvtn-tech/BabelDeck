@@ -1,5 +1,5 @@
 """Main window in three columns: sidebar | channel (or Activity, Search) | up to two thread panes side by side."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget,
                                QWidget)
@@ -22,6 +22,8 @@ MAX_PANES = 2
 
 
 class MainWindow(QMainWindow):
+    translation_engines_changed = Signal()  # Settings → Translation: app.py rebuilds the translator
+
     def __init__(self, store: Store, theme: Theme, workspace: Workspace, themes_dir=THEMES_DIR):
         super().__init__()
         self.setWindowTitle(theme.value("brand.title"))
@@ -258,7 +260,9 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         old = self.store.get_setting("theme", "default")
-        if SettingsDialog(self.store, self._themes_dir, self).exec() and self.store.get_setting("theme", old) != old:
+        dialog = SettingsDialog(self.store, self._themes_dir, self)
+        dialog.translation_engines_changed.connect(self.translation_engines_changed)
+        if dialog.exec() and self.store.get_setting("theme", old) != old:
             self.reload_theme()
 
     def reload_theme(self) -> None:

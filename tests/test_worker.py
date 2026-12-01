@@ -80,3 +80,27 @@ def test_any_translator_error_goes_to_failed_and_queue_goes_on(qtbot, make_worke
     with qtbot.waitSignal(w.done, timeout=3000) as sig:
         w.submit("good", "привет", "ru", "en")
     assert sig.args[0] == "good"
+
+
+def test_switch_between_jobs(qtbot, make_worker):
+    started = threading.Event()
+
+    class SlowA(FakeTranslator):
+        def translate(self, text, src, dst):
+            started.set()
+            time.sleep(0.2)
+            return "A:" + text
+
+    class B(FakeTranslator):
+        def translate(self, text, src, dst):
+            return "B:" + text
+
+    w = make_worker(SlowA())
+    got = []
+    w.done.connect(lambda job, out: got.append((job, out)))
+    w.submit("1", "один", "ru", "en")
+    assert started.wait(2)
+    w.set_translator(B())  # while job 1 is running
+    w.submit("2", "два", "ru", "en")
+    qtbot.waitUntil(lambda: len(got) == 2, timeout=3000)
+    assert got == [("1", "A:один"), ("2", "B:два")]
