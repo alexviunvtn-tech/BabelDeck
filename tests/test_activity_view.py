@@ -49,8 +49,8 @@ def test_rows_grouped(env):
     groups = [l.text() for l in view.findChildren(QLabel, "ActivityGroup")]
     assert groups == ["Needs permission", "Needs review"]
     texts = [r.text() for r in rows(view)]
-    assert texts[0] == f"# tools  ·  #{tb.id} скрипт  ·  {local_time('2026-11-30 10:05:00')}"
-    assert texts[1].startswith(f"# game  ·  #{ta.id} почини колесо")
+    assert texts[0] == f"tools / General  ·  #{tb.id} скрипт  ·  {local_time('2026-11-30 10:05:00')}"
+    assert texts[1].startswith(f"game / General  ·  #{ta.id} почини колесо")
     assert view.findChild(QLabel, "ActivityEmpty").isHidden()
 
 

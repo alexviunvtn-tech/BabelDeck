@@ -30,7 +30,7 @@ def test_results_rendered(env):
     [r] = results(view)
     text = r.findChild(QLabel, "SearchSnippet").text()
     assert "<b>Колесо</b>" in text and "&lt;b&gt;готово&lt;/b&gt;" in text  # match highlighted, the rest escaped
-    assert f"# game  ·  #{chat.id} колесо" in r.findChild(QLabel, "SearchPlace").text()
+    assert f"game / General  ·  #{chat.id} колесо" in r.findChild(QLabel, "SearchPlace").text()
     assert view.findChild(QLabel, "SearchEmpty").isHidden()
 
 

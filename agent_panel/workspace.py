@@ -323,7 +323,7 @@ class Workspace(QObject):
                 self._summaries[reply_id] = item.id
         if not queued:
             self._set_task(thread_id, status="needs_review")
-            self.notify.emit(f"Ready for review — #{thread_id} {self._title(thread_id)}", self._project_name(thread_id),
+            self.notify.emit(f"Ready for review — #{thread_id} {self._title(thread_id)}", self._place(thread_id),
                              thread_id)
         self.activity_changed.emit()
 
@@ -339,7 +339,7 @@ class Workspace(QObject):
     def _on_permission_waiting(self, thread_id: int, waiting: bool) -> None:
         if waiting:
             self._waiting[thread_id] = _now()
-            self.notify.emit(f"Permission needed — #{thread_id} {self._title(thread_id)}", self._project_name(thread_id),
+            self.notify.emit(f"Permission needed — #{thread_id} {self._title(thread_id)}", self._place(thread_id),
                              thread_id)
         else:
             self._waiting.pop(thread_id, None)
@@ -349,8 +349,9 @@ class Workspace(QObject):
         if message_id in self._summaries:
             self._store.update_feed(self._summaries.pop(message_id), text_ru=text_ru[:SUMMARY_CHARS])
 
-    def _project_name(self, thread_id: int) -> str:
-        return "# " + self._store.project_of_thread(thread_id).name
+    def _place(self, thread_id: int) -> str:
+        chat = self._store.chat(self._store.thread(thread_id).chat_id)
+        return f"{self._store.project(chat.project_id).name} / {chat.title}"
 
     # ------------------------------------------------------------ own translations
 

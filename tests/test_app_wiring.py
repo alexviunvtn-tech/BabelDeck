@@ -190,3 +190,78 @@ def test_settings_engine_change_swaps_translator(app, qtbot, monkeypatch, tmp_pa
     window.open_settings()
     assert Worker.got == "NEW"
     assert seen == [built, built] and seen[0] is built  # loaded engines are reused across switches
+
+
+class _Accept:
+    """Stands in for a dialog that Master fills and accepts."""
+    answer = None
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def exec(self):
+        return True
+
+    def values(self):
+        return self.answer
+
+    def value(self):
+        return self.answer
+
+
+def test_full_flow_project_chat_threads(app, qtbot, monkeypatch, tmp_path):
+    from PySide6.QtCore import QMimeData, QUrl
+
+    from agent_panel.ui import main_window as mw
+    from agent_panel.ui.activity_view import ActivityView
+    window, store, ws, _ch, sessions, *_ = app
+    root = tmp_path / "DieselDrive"
+    root.mkdir()
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"png")
+    monkeypatch.setattr(mw, "NewProjectDialog", type("P", (_Accept,), {"answer": ("DieselDrive", root, "Design doc")}))
+    monkeypatch.setattr(mw, "NewChatDialog", type("C", (_Accept,), {"answer": "Phase 1"}))
+    # 1. Add the project with its first chat, then + a chat
+    window.sidebar.add_project_requested.emit()
+    project = store.projects()[-1]
+    [design] = store.chats(project.id)
+    window.sidebar.add_chat_requested.emit(project.id)
+    phase = store.chats(project.id)[-1]
+    assert (design.title, phase.title) == ("Design doc", "Phase 1")
+    assert window.sidebar.chat_ids(project.id) == [design.id, phase.id] and window.sidebar.current_chat() == phase.id
+    doc = store.add_thread(design.id, "дизайн", "claude")
+    store.add_message(doc.id, "agent", text_en="Gearbox spec is in Docs/gear.md")
+    # 2. Both briefs
+    ws.save_brief("project", project.id, "цели проекта")
+    ws.save_brief("chat", phase.id, "фаза 1: коробка")
+    qtbot.waitUntil(lambda: (ws.brief_state("project", project.id), ws.brief_state("chat", phase.id)) == (
+        "translated", "translated"), timeout=3000)
+    # 3. @claude in Phase 1 with a picture
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(shot))])
+    window.feed_view(phase.id).composer.edit.insertFromMimeData(mime)
+    [(rel, _name, _kind)] = window.feed_view(phase.id).composer.files()
+    send(window, phase.id, "@claude собери коробку")
+    qtbot.waitUntil(lambda: len(sessions) == 1 and bool(sessions[0].sent), timeout=3000)
+    first = sessions[0].sent[0]
+    assert first.startswith("Project brief:\n[en]цели проекта\n\nChat brief (Phase 1):\n[en]фаза 1: коробка\n\nTask:\n")
+    assert first.endswith(f"\n\nAttached files:\n- `{rel}`") and (root / rel).read_bytes() == b"png"
+    # 4. @agy with a ref to the Design doc thread
+    send(window, phase.id, f"@agy проверь #{doc.id}")
+    qtbot.waitUntil(lambda: len(sessions) == 2 and bool(sessions[1].sent), timeout=3000)
+    assert f"Context from thread #{doc.id} (Claude Code):\nGearbox spec is in Docs/gear.md" in sessions[1].sent[0]
+    claude_t, agy_t = store.threads(phase.id)
+    qtbot.waitUntil(lambda: all(store.task_for_thread(t.id).status == "needs_review" for t in (claude_t, agy_t)),
+                    timeout=3000)
+    # 6. Activity shows the project and the chat
+    window.sidebar.activity_button.click()
+    activity = window.center.currentWidget()
+    assert isinstance(activity, ActivityView)
+    texts = [r.text() for r in activity.findChildren(QPushButton, "ActivityRow")]
+    assert len(texts) == 2 and all(t.startswith("DieselDrive / Phase 1  ·  #") for t in texts)
+    # 5. Both threads Done
+    for t in (claude_t, agy_t):
+        window.open_thread(t.id)
+        window.pane(t.id).findChild(QPushButton, "DoneButton").click()
+    assert [store.task_for_thread(t.id).status for t in (claude_t, agy_t)] == ["done", "done"]
+    assert window.sidebar.activity_count.isHidden()

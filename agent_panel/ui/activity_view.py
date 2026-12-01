@@ -68,8 +68,8 @@ class ActivityView(QWidget):
                 self._list.insertWidget(self._list.count() - 1, self._row(item))
 
     def _row(self, item) -> QPushButton:
-        project = self._store.project(item.project_id).name
-        row = QPushButton(f"# {project}  ·  #{item.thread_id} {item.title}  ·  {local_time(item.since)}")
+        place = f"{self._store.project(item.project_id).name} / {self._store.chat(item.chat_id).title}"
+        row = QPushButton(f"{place}  ·  #{item.thread_id} {item.title}  ·  {local_time(item.since)}")
         row.setObjectName("ActivityRow")
         row.setProperty("kind", item.kind)
         row.setIcon(self._theme.icon("warning" if item.kind == "permission" else "task"))

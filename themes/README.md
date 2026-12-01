@@ -35,21 +35,26 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 
 ## Icons
 
-`send, stop, preview, claude, agy, channel, chat, add, settings, allow, deny, original, warning, thread, task, activity, search, bookmark, brief, archive, delete, split, done, return, note`
+`send, stop, preview, claude, agy, project, chat, add, add_chat, settings, allow, deny, original, warning, thread, task, activity, search, bookmark, brief, archive, delete, split, done, return, note, attach, image, file`
+
+(`channel` is no longer used.)
 
 ## objectName list (for `#Name` selectors in style.qss)
 
 | objectName | Element |
 |---|---|
-| `Sidebar` | left panel: search, Activity, channels |
+| `Sidebar` | left panel: search, Activity, projects |
 | `SearchBox` | search field at the top of the sidebar (Ctrl+K) |
 | `ActivityItem`, `ActivityCount` | Activity row and its counter |
-| `ChannelListTitle` | "CHANNELS" title |
-| `ChannelItem` | channel row; property `archived` = `true` / `false` |
-| `ChannelName` | channel name in that row |
+| `ProjectsHeader` | "PROJECTS" title |
+| `ProjectTree` | the tree of projects and their chats |
+| `ProjectItem`, `ProjectName` | project row and its name; property `archived` = `true` / `false` |
+| `AddChatButton` | `+` on a project row (shown on hover): New chat |
+| `ChatItem`, `ChatName` | chat row under a project and its `# title`; property `archived` |
+| `AddProjectButton` | **Add** under the tree: New project |
 | `ShowArchivedToggle` | "Show archived" switch |
-| `EmptyHint` | hint shown when no channel is open |
-| `CenterStack` | middle column: channel, Activity or Search |
+| `EmptyHint` | hint shown when no chat is open |
+| `CenterStack` | middle column: chat feed, Activity or Search |
 | `ThreadArea` | right column with up to two thread panes |
 | `ThreadPane`, `ThreadHeader` | an open thread and its header |
 | `ThreadTitle` | `#id title` in the thread header |
@@ -58,24 +63,24 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ThreadMenuButton` | `…` menu of a thread: Rename, Archive, Delete |
 | `ModelCombo`, `EffortCombo` | Model and Effort lists in the thread header and in New thread |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
-| `NewChannelDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
+| `NewProjectDialog`, `NewChatDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
 | `DefaultClaudeModel`, `DefaultClaudeEffort`, `DefaultAgyModel`, `DefaultAgyEffort` | Settings → Agents: model and effort for new threads |
 | `RefreshAgyModels` | Settings → Agents: "Refresh Antigravity models" |
-| `ChannelView` | the open channel: header, feed, composer |
-| `ChannelHeader`, `ChannelTitle` | channel header and its `# name` (tooltip: project folder) |
-| `BriefButton`, `TasksButton`, `NewThreadButton` | header buttons |
-| `ChannelFeed` | the channel feed's inner area |
+| `ChatFeedView` | the open chat: header, feed, composer |
+| `ChatHeader`, `ChatTitle`, `ChatPath` | chat header, its `Project / # Chat`, the project folder in small print |
+| `ChatBriefButton`, `ProjectBriefButton`, `TasksButton`, `NewThreadButton` | header buttons |
+| `ChatFeed` | the chat feed's inner area |
 | `FeedOrder`, `FeedNote`, `FeedSummary`, `FeedStatus` | feed items: order to an agent, note, agent's result, task status change |
 | `FeedText` | text of a feed item |
 | `ThreadPreview` | thread button under an order; property `status` = `todo` / `working` / `needs_review` / `done` |
 | `OpenThreadButton` | "Open thread #N" under a result |
-| `BriefEditor` | Brief dialog |
+| `BriefEditor` | Project brief or Chat brief dialog |
 | `BriefText`, `BriefPreview` | brief text (Russian Markdown) and its preview |
 | `BriefStatus` | translation state; property `state` = `empty` / `translating` / `translated` / `failed` |
-| `TasksPanel` | Tasks dialog of a channel |
-| `TasksTable`, `TaskFilter` | task table and its status filter |
+| `TasksPanel` | Tasks dialog of a chat |
+| `TasksTable`, `TaskFilter`, `TaskScope` | task table, its status filter, `This chat` / `Whole project` |
 | `TasksHint` | hint under the table (e.g. `Thread #999 not found` in a Return comment) |
-| `BookmarksBar` | bookmarks under the channel header |
+| `BookmarksBar` | the project's bookmarks under the chat header |
 | `BookmarkButton`, `AddBookmarkButton` | a bookmark, the `+` button |
 | `BookmarkDialog` | Add bookmark dialog |
 | `ActivityView`, `ActivityTitle` | Activity page and its title |
@@ -83,10 +88,10 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ActivityRow` | one item; property `kind` = `permission` / `review` |
 | `ActivityEmpty` | "Nothing needs you right now." |
 | `SearchView`, `SearchTitle` | Search page and its title |
-| `SearchResult` | one result (click opens the thread or channel) |
+| `SearchResult` | one result (click opens the thread or the project's first chat) |
 | `SearchPlace`, `SearchSnippet` | where it was found, the text with the match in bold |
 | `SearchEmpty` | "No results for …" |
-| `ChatView`, `ChatFeed` | message feed and its inner area |
+| `ThreadView`, `ThreadFeed` | a thread's message feed and its inner area |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |
 | `ToolLine`, `NoticeLine`, `ErrorLine` | tool call line, notice, error |
@@ -94,7 +99,11 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ShowOriginalButton` | shows the English original |
 | `Composer`, `SendAsIsButton` | input area, send without translation |
 | `TranslationFailureBar` | "Translation lost protected text" bar in the composer |
-| `ComposerHint` | hint that blocks sending (unknown `@agent`, missing `#N` thread) |
+| `ComposerHint` | hint that blocks sending (unknown `@agent`, missing `#N` thread) or a file that can't be attached |
+| `AttachmentBar` | files waiting above the input field |
+| `AttachmentChip` | one attached file (above the input, under a message or feed item); property `kind` = `image` / `file` |
+| `AttachmentThumb`, `AttachmentName` | its thumbnail or file icon, its name |
+| `RemoveAttachmentButton` | `×` on a chip above the input |
 | `PermissionCard`, `AllowOnceButton`, `AllowChatButton`, `DenyButton` | permission request |
 | `PermissionTitle`, `PermissionResult` | card title, the decision shown after answering |
 | `BootSplash`, `SplashContinueButton` | boot splash |

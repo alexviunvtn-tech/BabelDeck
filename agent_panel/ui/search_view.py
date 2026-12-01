@@ -71,7 +71,9 @@ class SearchView(QWidget):
         row.setCursor(Qt.PointingHandCursor)
         icon = QLabel()
         icon.setPixmap(self._theme.icon(_KIND_ICON[hit.kind]).pixmap(16, 16))
-        place = f"# {self._store.project(hit.project_id).name}"
+        place = self._store.project(hit.project_id).name
+        if hit.chat_id is not None and self._store.chat_exists(hit.chat_id):
+            place += f" / {self._store.chat(hit.chat_id).title}"
         if hit.thread_id is not None and self._store.thread_exists(hit.thread_id):
             place += f"  ·  #{hit.thread_id} {self._store.thread(hit.thread_id).title}"
         place_label = QLabel(place)
