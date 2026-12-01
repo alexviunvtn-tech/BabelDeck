@@ -4,7 +4,7 @@ from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
-                               QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QWidget)
+                               QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QWidget)
 
 from agent_panel.agents.models import AGY_CATALOG, AgyCatalog, AgyModel, Choice, default_choice
 from agent_panel.paths import APP_ROOT, MODELS_DIR, THEMES_DIR
@@ -161,6 +161,12 @@ class SettingsDialog(QDialog):
         self.notifications_check = QCheckBox("Show notifications")
         self.notifications_check.setChecked(store.get_setting("notifications", "1") == "1")
         self.notifications_check.setToolTip("Windows notifications when a thread needs a permission answer or a review")
+        self.handoff_spin = QSpinBox()
+        self.handoff_spin.setObjectName("HandoffAfter")
+        self.handoff_spin.setRange(0, 1000)
+        self.handoff_spin.setValue(int(store.get_setting("handoff_after", "40") or 0))
+        self.handoff_spin.setToolTip("Messages in a thread (yours and the agent's) before the panel suggests "
+                                     "Continue in new thread. 0 turns the hint off.")
         if installed is None:
             installed = installed_engines(MODELS_DIR)
         speeds = report_speeds(APP_ROOT / "Docs" / "translation-compare.md")
@@ -208,6 +214,7 @@ class SettingsDialog(QDialog):
         form.addRow(self.preview_check)
         form.addRow(self.claude_settings_check)
         form.addRow(self.notifications_check)
+        form.addRow("Suggest a new thread after", self.handoff_spin)
         form.addRow(agents)
         form.addRow(translation)
         form.addRow(buttons)
@@ -218,6 +225,7 @@ class SettingsDialog(QDialog):
         self._store.set_setting("preview", "1" if self.preview_check.isChecked() else "0")
         self._store.set_setting("claude_user_settings", "1" if self.claude_settings_check.isChecked() else "0")
         self._store.set_setting("notifications", "1" if self.notifications_check.isChecked() else "0")
+        self._store.set_setting("handoff_after", str(self.handoff_spin.value()))
         for agent, picker in (("claude", self.claude_picker), ("agy", self.agy_picker)):
             choice = picker.choice()
             self._store.set_setting(f"{agent}_model", choice.model or "")

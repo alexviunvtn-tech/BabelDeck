@@ -6,14 +6,14 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from agent_panel.agents.base import AgentSession
 from agent_panel.agents.models import AgyModel, Choice, fix_choice
 from agent_panel.agents.events import (AgentFailed, AgentText, Notice, PermissionAsked, SessionStarted, ToolUse,
                                        TurnDone)
-from agent_panel.orders import (AGENT_LABELS, OrderError, build_prompt, check_refs, parse_order, strip_mention,
-                                thread_summary_en)
+from agent_panel.orders import (AGENT_LABELS, HANDOFF_PROMPT, OrderError, build_prompt, check_refs, parse_order,
+                                strip_mention, thread_summary_en)
 from agent_panel.store import Chat, Project, Store, Thread
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.chat_view import ThreadView
@@ -24,6 +24,7 @@ from agent_panel.ui.theme import Theme
 SessionFactory = Callable[[int, Path, str | None], AgentSession]
 BriefSource = Callable[[], tuple[str | None, bool]]  # (brief text for the agent, ready)
 ATTACH_NOTICE = "Attachments are copied to .babeldeck\\attachments in the project folder."
+HANDOFF_AFTER = "40"  # Settings default: visible messages before the "Continue in new thread" hint; 0 = off
 
 
 class ThreadController(QObject):
@@ -33,6 +34,7 @@ class ThreadController(QObject):
     turn_failed = Signal(int, str)  # thread_id, error text
     permission_waiting = Signal(int, bool)  # thread_id, waiting
     message_translated = Signal(int, str)  # message_id, text_ru
+    continue_requested = Signal(int)  # thread_id: Master clicked Continue in new thread on the hint
     brief_wait_ms = 30_000  # the first order waits this long for the briefs' translations, then goes in Russian
 
     def __init__(self, thread: Thread, chat: Chat, project: Project, store: Store, worker: TranslationWorker,
@@ -56,6 +58,11 @@ class ThreadController(QObject):
         self._active = False
         self._resuming = False  # a saved session id was used and the agent has not confirmed it yet
         self._status = "idle"
+        self._handoff: Callable[[str | None], None] | None = None  # the handoff turn is running: its callback
+        self._handoff_queued: Callable[[str | None], None] | None = None  # waits for the running turn to end
+        self._handoff_reply: str | None = None
+        self._handoff_error: str | None = None
+        self._swallow_turn_done = False  # the failed handoff's TurnDone may still come: it is not a review
 
         self.view = ThreadView(theme, project.path, store.attachments_for_message)
         self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path)
@@ -64,6 +71,8 @@ class ThreadController(QObject):
         lay = QVBoxLayout(self.widget)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.view, 1)
+        self.handoff_banner = self._make_handoff_banner()
+        lay.addWidget(self.handoff_banner)
         lay.addWidget(self.composer)
         self._theme = theme
         self.view.show_messages(store.messages(thread.id))
@@ -112,7 +121,8 @@ class ThreadController(QObject):
     @property
     def busy(self) -> bool:
         """The agent still has work from this thread: a running or queued turn, or an order waiting for the brief."""
-        return bool(self._waiting_brief) or (self._session is not None and self._session.busy)
+        return (bool(self._waiting_brief) or self._handoff_queued is not None
+                or (self._session is not None and self._session.busy))
 
     def validate(self, text_ru: str) -> str | None:
         """A hint that blocks sending from this thread's composer, or None."""
@@ -126,9 +136,11 @@ class ThreadController(QObject):
             return str(e)
         return None
 
-    def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...], files: list[FileRef] = ()) -> None:
+    def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...], files: list[FileRef] = (),
+                   notes: list[tuple[int, str, str]] = ()) -> None:
         """The thread's first message carries the project and chat briefs; '#N' refs add those threads' results;
-        files (already in the project folder) are listed by path."""
+        files (already in the project folder) are listed by path; notes: extra (thread_id, label, text_en)
+        context put before the refs (the handoff note)."""
         first = not any(m.role == "user" for m in self._store.messages(self.thread.id))
         first_in_project = bool(files) and not self._store.has_attachments(self.project.id)
         m = self._store.add_message(self.thread.id, "user", text_ru=body_ru, text_en=body_en)
@@ -138,7 +150,8 @@ class ThreadController(QObject):
         if first_in_project:
             self._add("notice", ATTACH_NOTICE)
         self.order_sent.emit(self.thread.id)
-        context = [(n, AGENT_LABELS[self._store.thread(n).agent], thread_summary_en(self._store, n)) for n in refs]
+        context = list(notes) + [(n, AGENT_LABELS[self._store.thread(n).agent], thread_summary_en(self._store, n))
+                                 for n in refs]
         paths = [f[0] for f in files]
         if self._waiting_brief:  # an earlier order still waits for the brief: keep the messages in order
             self._waiting_brief.append((m.id, body_en, context, paths))
@@ -154,6 +167,61 @@ class ThreadController(QObject):
         self._add("notice", "Waiting for brief translation…")
         self._set_status("working")
         self._brief_timer.start(self.brief_wait_ms)
+
+    def write_handoff(self, done: Callable[[str | None], None]) -> None:
+        """Asks the agent for a handoff note; done(note_en) after the turn, done(None) if it failed or was stopped.
+        A running turn finishes first."""
+        if self.busy:
+            self._handoff_queued = done
+            return
+        self.handoff_banner.hide()
+        self._handoff, self._handoff_reply, self._handoff_error = done, None, None
+        self.composer.setEnabled(False)  # one writer: Master's messages would land in the handoff turn
+        self._add("notice", "Writing handoff note…")
+        self._dispatch(HANDOFF_PROMPT)
+
+    def _finish_handoff(self) -> None:
+        done, self._handoff = self._handoff, None
+        self.composer.setEnabled(True)
+        note = None if self._handoff_error else self._handoff_reply
+        if note is None:
+            self._add("notice", f"Handoff note failed: {self._handoff_error or 'no note in the reply'}. "
+                                "Nothing was moved.")
+        done(note)
+
+    def add_notice(self, text_en: str) -> None:
+        self._add("notice", text_en)
+
+    def _make_handoff_banner(self) -> QFrame:
+        banner = QFrame()
+        banner.setObjectName("HandoffBanner")
+        row = QHBoxLayout(banner)
+        row.addWidget(QLabel("This thread is long: every turn re-reads all of it."), 1)
+        go = QPushButton("Continue in new thread")
+        go.setObjectName("HandoffContinueButton")
+        go.clicked.connect(lambda: self.continue_requested.emit(self.thread.id))
+        later = QPushButton("Not now")
+        later.setObjectName("HandoffNotNowButton")
+        later.clicked.connect(self._handoff_not_now)
+        row.addWidget(go)
+        row.addWidget(later)
+        banner.hide()
+        return banner
+
+    def _handoff_not_now(self) -> None:
+        self._store.set_setting(f"handoff_not_now:{self.thread.id}", "1")
+        self.handoff_banner.hide()
+
+    def _update_handoff_banner(self) -> None:
+        try:
+            limit = int(self._store.get_setting("handoff_after", HANDOFF_AFTER))
+        except ValueError:
+            limit = int(HANDOFF_AFTER)
+        talk = sum(m.role in ("user", "agent") for m in self._store.messages(self.thread.id))
+        show = (0 < limit <= talk and self._handoff is None and self._handoff_queued is None
+                and self._store.thread(self.thread.id).continued_in is None
+                and self._store.get_setting(f"handoff_not_now:{self.thread.id}", "") != "1")
+        self.handoff_banner.setVisible(show)
 
     def brief_ready(self) -> None:
         """A brief translation (project or chat) finished or failed: send what waited, once both are ready."""
@@ -199,6 +267,7 @@ class ThreadController(QObject):
 
     def _dispatch(self, prompt_en: str, message_id: int | None = None) -> None:
         """message_id: Master's message this prompt carries; it keeps the full prompt for Show original."""
+        self._swallow_turn_done = False
         if message_id is not None and self._store.message(message_id).text_en != prompt_en:
             self._store.update_message(message_id, text_en=prompt_en)
             self.view.update_message(self._store.message(message_id))
@@ -214,6 +283,8 @@ class ThreadController(QObject):
         self._session.send(prompt_en)
 
     def _stop(self) -> None:
+        if self._handoff is not None:
+            self._handoff_error = "Stopped"
         if self._session is not None:
             self._session.stop_turn()
 
@@ -249,6 +320,8 @@ class ThreadController(QObject):
         elif isinstance(e, AgentText):
             m = self._add("agent", e.text_en, e.choice if e.choice is not None else self._session.turn_choice)
             self._last_agent = m.id
+            if self._handoff is not None:
+                self._handoff_reply = e.text_en
             job = f"out:{self.thread.id}:{m.id}"
             self._jobs[job] = m.id
             self._worker.submit(job, e.text_en, "en", "ru")
@@ -271,6 +344,11 @@ class ThreadController(QObject):
                                     "for a fresh session.")
             self._last_agent = None  # a later turn's tokens must not land on this turn's reply
             self._turn_over()
+            if self._handoff is not None:  # a TurnDone may or may not follow: finish now, swallow it if it comes
+                self._handoff_error = e.message
+                self._swallow_turn_done = True
+                self._finish_handoff()
+                return
             self.turn_failed.emit(self.thread.id, e.message)
         elif isinstance(e, TurnDone):
             if self._last_agent is not None and (e.tokens_in is not None or e.tokens_out is not None):
@@ -278,7 +356,13 @@ class ThreadController(QObject):
                 self.view.update_message(self._store.message(self._last_agent))
             reply, self._last_agent = self._last_agent, None
             self._turn_over()
-            self.turn_finished.emit(self.thread.id, reply)
+            if self._handoff is not None:
+                self._finish_handoff()
+            elif self._swallow_turn_done:
+                self._swallow_turn_done = False
+            else:
+                self.turn_finished.emit(self.thread.id, reply)
+                self._update_handoff_banner()
 
     def _on_decided(self, request_id: str, decision: str) -> None:
         self._cards.pop(request_id, None)
@@ -295,6 +379,9 @@ class ThreadController(QObject):
             self.permission_waiting.emit(self.thread.id, False)
         busy = self._session is not None and self._session.busy
         self.composer.set_busy(busy)
+        if not busy and self._handoff_queued is not None and self._handoff is None:
+            done, self._handoff_queued = self._handoff_queued, None
+            QTimer.singleShot(0, lambda: self._closed or self.write_handoff(done))  # after this turn's signals
         self._set_status("working" if busy else "idle" if self._active else "new")
 
     def _add(self, role: str, text_en: str, choice: Choice | None = None):

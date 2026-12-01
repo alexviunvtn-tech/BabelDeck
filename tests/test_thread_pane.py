@@ -179,3 +179,71 @@ def test_header_change_calls_controller(env):
     combo(p, "EffortCombo").setCurrentText("high")
     assert (store.thread(chat.id).model, store.thread(chat.id).effort) == ("opus", "high")
     assert store.messages(chat.id)[-1].text_en == "Model: opus · Effort: high — from your next message."
+
+
+# ------------------------------------------------------------ Continue in new thread
+
+from PySide6.QtWidgets import QFrame  # noqa: E402
+
+
+def _turn(ws, store, qtbot, thread_id, n):
+    ws.controller(thread_id)._send(f"more {n}", f"ещё {n}", [])
+    qtbot.waitUntil(lambda: store.task_for_thread(thread_id).status == "needs_review"
+                    and len([m for m in store.messages(thread_id) if m.role == "agent"]) == n + 1, timeout=3000)
+
+
+def test_banner_after_threshold_and_not_now_remembered(env, qtbot):
+    store, ws, ch, pane, *_ = env
+    store.set_setting("handoff_after", "3")
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    qtbot.waitUntil(lambda: store.task_for_thread(t.id).status == "needs_review", timeout=3000)
+    banner = p.findChild(QFrame, "HandoffBanner")
+    assert banner.isHidden()  # 2 messages
+    _turn(ws, store, qtbot, t.id, 1)
+    qtbot.waitUntil(lambda: not banner.isHidden(), timeout=3000)  # 4 messages
+    assert "every turn re-reads all of it" in banner.findChild(QLabel).text()
+    btn(p, "HandoffNotNowButton").click()
+    assert banner.isHidden()
+    _turn(ws, store, qtbot, t.id, 2)
+    qtbot.wait(50)
+    assert banner.isHidden()
+    assert store.get_setting(f"handoff_not_now:{t.id}", "") == "1"
+
+
+def test_banner_continue_button_starts_handoff(env, qtbot):
+    store, ws, ch, pane, sessions, script = env
+    store.set_setting("handoff_after", "2")
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    qtbot.waitUntil(lambda: not p.findChild(QFrame, "HandoffBanner").isHidden(), timeout=3000)
+    btn(p, "HandoffContinueButton").click()
+    qtbot.waitUntil(lambda: len(store.threads(ch.id)) == 2, timeout=3000)
+    assert p.findChild(QFrame, "HandoffBanner").isHidden()
+
+
+def test_threshold_zero_disables_banner(env, qtbot):
+    store, ws, ch, pane, *_ = env
+    store.set_setting("handoff_after", "0")
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    _turn(ws, store, qtbot, t.id, 1)
+    assert p.findChild(QFrame, "HandoffBanner").isHidden()
+
+
+def test_menu_continue_asks_and_calls_workspace(env, qtbot, monkeypatch):
+    store, ws, ch, pane, *_ = env
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [t] = store.threads(ch.id)
+    p = pane(t.id)
+    calls = []
+    monkeypatch.setattr(ws, "continue_thread", lambda tid, extra="": calls.append((tid, extra)))
+    monkeypatch.setattr(p, "ask_continue", lambda: "и тесты")
+    [action] = [a for a in p.menu().actions() if a.text() == "Continue in new thread…"]
+    action.trigger()
+    monkeypatch.setattr(p, "ask_continue", lambda: None)  # Cancel
+    action.trigger()
+    assert calls == [(t.id, "и тесты")]

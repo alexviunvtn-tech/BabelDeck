@@ -23,11 +23,13 @@ CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, project_id INTEGER NOT
                                   created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS threads (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id),
                                     title TEXT NOT NULL, agent TEXT NOT NULL, agent_session_id TEXT,
-                                    archived INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT);
+                                    archived INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT,
+                                    continued_in INTEGER);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id),
                                      role TEXT NOT NULL, text_ru TEXT, text_en TEXT,
                                      tokens_in INTEGER, tokens_out INTEGER,
-                                     created_at TEXT NOT NULL DEFAULT (datetime('now')), model TEXT, effort TEXT);
+                                     created_at TEXT NOT NULL DEFAULT (datetime('now')), model TEXT, effort TEXT,
+                                     hidden INTEGER NOT NULL DEFAULT 0, sdk_uuid TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id),
                                   thread_id INTEGER, title TEXT NOT NULL, agent TEXT, status TEXT NOT NULL,
@@ -77,15 +79,20 @@ INSERT INTO feed (id, chat_id, kind, thread_id, text_ru, text_en, created_at)
   SELECT f.id, g.id, f.kind, f.chat_id, f.text_ru, f.text_en, f.created_at
   FROM feed_v3 f JOIN chats g ON g.project_id = f.channel_id;
 INSERT INTO bookmarks (id, project_id, title, target) SELECT id, channel_id, title, target FROM bookmarks_v3;
-""" + "".join(f"DROP TABLE {t}_v3;" for t in _OLD_TABLES) + "PRAGMA user_version = 4; COMMIT;")
+""" + "".join(f"DROP TABLE {t}_v3;" for t in _OLD_TABLES) + "PRAGMA user_version = 5; COMMIT;")
+# v4 -> v5: hidden messages (Edit), the SDK's message uuids, thread continuations. Columns are only added.
+_V5 = ("BEGIN; ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0; "
+       "ALTER TABLE messages ADD COLUMN sdk_uuid TEXT; ALTER TABLE threads ADD COLUMN continued_in INTEGER; "
+       "PRAGMA user_version = 5; COMMIT;")
 
-_MESSAGE_FIELDS = {"role", "text_ru", "text_en", "tokens_in", "tokens_out", "model", "effort"}
+_MESSAGE_FIELDS = {"role", "text_ru", "text_en", "tokens_in", "tokens_out", "model", "effort", "hidden", "sdk_uuid"}
 _TASK_FIELDS = {"title", "agent", "thread_id", "status", "note"}
 _FEED_FIELDS = {"text_ru", "text_en"}
 _PROJECT_COLS = "id, name, path, archived, brief_ru, brief_en, brief_en_of"
 _CHAT_COLS = "id, project_id, title, archived, brief_ru, brief_en, brief_en_of"
-_THREAD_COLS = "id, chat_id, title, agent, agent_session_id, archived, model, effort"
-_MESSAGE_COLS = "id, thread_id, role, text_ru, text_en, tokens_in, tokens_out, created_at, model, effort"
+_THREAD_COLS = "id, chat_id, title, agent, agent_session_id, archived, model, effort, continued_in"
+_MESSAGE_COLS = ("id, thread_id, role, text_ru, text_en, tokens_in, tokens_out, created_at, model, effort, hidden, "
+                 "sdk_uuid")
 _TASK_COLS = "id, chat_id, thread_id, title, agent, status, note, updated_at"
 _FEED_COLS = "id, chat_id, kind, thread_id, text_ru, text_en, created_at"
 _ATTACH_COLS = "id, project_id, path_rel, name, kind, message_id, feed_id"
@@ -125,6 +132,7 @@ class Thread:
     archived: bool = False
     model: str | None = None  # None = Default: the agent's own choice
     effort: str | None = None
+    continued_in: int | None = None  # the thread that took over this one's work
 
 
 @dataclass
@@ -139,6 +147,8 @@ class Message:
     created_at: str
     model: str | None = None  # what the reply was made with
     effort: str | None = None
+    hidden: bool = False  # replaced by an Edit: kept in the base, left out of the thread and search
+    sdk_uuid: str | None = None  # the agent's own id of this message, for Edit
 
 
 @dataclass
@@ -203,7 +213,7 @@ def _snippet(text: str, query: str, width: int = 120) -> str:
 _SEARCH = """
 SELECT 'message', p.id, c.id, m.thread_id, m.id, m.text_ru, m.text_en, m.created_at FROM messages m
   JOIN threads t ON t.id = m.thread_id JOIN chats c ON c.id = t.chat_id JOIN projects p ON p.id = c.project_id
-  WHERE p.archived = 0 AND (instr(cf(m.text_ru), cf(:q)) > 0 OR instr(cf(m.text_en), cf(:q)) > 0)
+  WHERE p.archived = 0 AND m.hidden = 0 AND (instr(cf(m.text_ru), cf(:q)) > 0 OR instr(cf(m.text_en), cf(:q)) > 0)
 UNION ALL
 SELECT 'feed', p.id, c.id, f.thread_id, f.id, f.text_ru, f.text_en, f.created_at FROM feed f
   JOIN chats c ON c.id = f.chat_id JOIN projects p ON p.id = c.project_id
@@ -241,8 +251,12 @@ def _chat(row) -> Chat:
 
 
 def _thread(row) -> Thread:
-    i, c, t, a, sid, arch, m, e = row
-    return Thread(i, c, t, a, sid, bool(arch), m, e)
+    i, c, t, a, sid, arch, m, e, cont = row
+    return Thread(i, c, t, a, sid, bool(arch), m, e, cont)
+
+
+def _message(row) -> Message:
+    return Message(*row[:-2], bool(row[-2]), row[-1])
 
 
 class Store:
@@ -255,7 +269,7 @@ class Store:
             shutil.copy2(db_path, Path(str(db_path) + ".v1.bak"))
             with self._db:
                 self._db.executescript("BEGIN;" + "".join(f"DROP TABLE IF EXISTS {t};" for t in _OLD_TABLES)
-                                       + _SCHEMA + "PRAGMA user_version = 4; COMMIT;")
+                                       + _SCHEMA + "PRAGMA user_version = 5; COMMIT;")
         elif version == 2:
             shutil.copy2(db_path, Path(str(db_path) + ".v2.bak"))
             with self._db:
@@ -266,9 +280,13 @@ class Store:
             with self._db:
                 self._db.executescript(_V3_EXTRAS)
                 self._db.executescript(_V4)
+        elif version == 4:
+            shutil.copy2(db_path, Path(str(db_path) + ".v4.bak"))
+            with self._db:
+                self._db.executescript(_V5)
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
-            self._db.execute("PRAGMA user_version = 4")
+            self._db.execute("PRAGMA user_version = 5")
 
     def _q(self, sql: str, args=()) -> list[tuple]:
         with self._lock, self._db:
@@ -396,7 +414,11 @@ class Store:
                          "(SELECT id FROM messages)) OR (feed_id IS NOT NULL AND feed_id NOT IN (SELECT id FROM feed))")
 
     def reply_count(self, thread_id: int) -> int:
-        return self._q("SELECT COUNT(*) FROM messages WHERE thread_id = ? AND role = 'agent'", (thread_id,))[0][0]
+        return self._q("SELECT COUNT(*) FROM messages WHERE thread_id = ? AND role = 'agent' AND hidden = 0",
+                       (thread_id,))[0][0]
+
+    def set_thread_continued_in(self, thread_id: int, new_thread_id: int) -> None:
+        self._q("UPDATE threads SET continued_in = ? WHERE id = ?", (new_thread_id, thread_id))
 
     def set_session_id(self, thread_id: int, session_id: str) -> None:
         self._q("UPDATE threads SET agent_session_id = ? WHERE id = ?", (session_id, thread_id))
@@ -417,11 +439,12 @@ class Store:
 
     def message(self, message_id: int) -> Message:
         [row] = self._q(f"SELECT {_MESSAGE_COLS} FROM messages WHERE id = ?", (message_id,))
-        return Message(*row)
+        return _message(row)
 
-    def messages(self, thread_id: int) -> list[Message]:
-        rows = self._q(f"SELECT {_MESSAGE_COLS} FROM messages WHERE thread_id = ? ORDER BY id", (thread_id,))
-        return [Message(*r) for r in rows]
+    def messages(self, thread_id: int, include_hidden: bool = False) -> list[Message]:
+        where = "" if include_hidden else "AND hidden = 0"
+        rows = self._q(f"SELECT {_MESSAGE_COLS} FROM messages WHERE thread_id = ? {where} ORDER BY id", (thread_id,))
+        return [_message(r) for r in rows]
 
     def get_setting(self, key: str, default: str) -> str:
         rows = self._q("SELECT value FROM settings WHERE key = ?", (key,))

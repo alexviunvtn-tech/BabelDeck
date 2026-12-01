@@ -182,3 +182,12 @@ def test_settings_default_saves_empty(qtbot, store):
     d.findChild(QComboBox, "DefaultClaudeModel").setCurrentText("Default")
     d.accept()
     assert store.get_setting("claude_model", "?") == ""
+
+
+def test_settings_handoff_threshold(qtbot, store):
+    d = SettingsDialog(store, installed=[])
+    qtbot.addWidget(d)
+    assert d.handoff_spin.objectName() == "HandoffAfter" and d.handoff_spin.value() == 40
+    d.handoff_spin.setValue(0)
+    d.accept()
+    assert store.get_setting("handoff_after", "40") == "0"

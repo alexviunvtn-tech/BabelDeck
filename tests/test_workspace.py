@@ -628,3 +628,114 @@ def test_paths_survive_translation():
     masked, table = mask(text)
     assert ".babeldeck" not in masked and "Скриншот" not in masked and "Car.as" not in masked
     assert unmask(masked, table) == text
+
+
+# ------------------------------------------------------------ Continue in new thread
+
+from agent_panel.agents.events import AgentText, Notice  # noqa: E402
+from agent_panel.orders import HANDOFF_PROMPT  # noqa: E402
+
+NOTE = f"done: {HANDOFF_PROMPT}"  # what the fake agent "writes" for the handoff prompt
+
+
+def _idle_thread(ws, store, qtbot, ch, text="@claude fix", ru="@claude почини"):
+    ws.post(ch.id, text, ru)
+    thread = store.threads(ch.id)[-1]
+    qtbot.waitUntil(lambda: task_status(store, thread.id) == "needs_review", timeout=3000)
+    return thread
+
+
+def test_continue_creates_thread_with_handoff_context(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = new_chat(store)
+    old = _idle_thread(ws, store, qtbot, ch)
+    opened = []
+    ws.thread_opened.connect(opened.append)
+    ws.continue_thread(old.id, "добавь тест")
+    qtbot.waitUntil(lambda: len(store.threads(ch.id)) == 2, timeout=3000)
+    new = store.threads(ch.id)[1]
+    assert sessions[0].sent[-1] == HANDOFF_PROMPT
+    qtbot.waitUntil(lambda: len(sessions) == 2 and bool(sessions[1].sent), timeout=3000)
+    assert sessions[1].sent[0] == (f"Context from thread #{old.id} (handoff note):\n{NOTE}\n\n"
+                                   "Task:\nContinue the work described in the handoff note.\n\n[en]добавь тест")
+    assert new.title == f"{old.title} (cont.)" and new.agent == "claude"
+    assert store.thread(old.id).continued_in == new.id
+    texts = [m.text_en for m in store.messages(old.id)]
+    assert "Writing handoff note…" in texts and f"Continued in #{new.id}" in texts
+    assert f"↪ #{old.id} continued in #{new.id}" in [f.text_en for f in store.feed(ch.id)]
+    assert opened == [new.id]
+
+
+def test_continue_without_extra_text(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = new_chat(store)
+    old = _idle_thread(ws, store, qtbot, ch)
+    ws.continue_thread(old.id)
+    qtbot.waitUntil(lambda: len(sessions) == 2 and bool(sessions[1].sent), timeout=3000)
+    assert sessions[1].sent[0].endswith("Task:\nContinue the work described in the handoff note.")
+
+
+def test_task_moves_to_new_thread(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = new_chat(store)
+    old = _idle_thread(ws, store, qtbot, ch)
+    [task] = store.tasks()
+    ws.continue_thread(old.id)
+    qtbot.waitUntil(lambda: len(store.threads(ch.id)) == 2, timeout=3000)
+    new = store.threads(ch.id)[1]
+    assert store.task(task.id).thread_id == new.id
+    assert store.task(task.id).status in ("working", "needs_review")
+    assert store.task_for_thread(old.id) is None
+    qtbot.waitUntil(lambda: store.task(task.id).status == "needs_review", timeout=3000)  # new thread's own turn
+
+
+def test_continue_waits_for_running_turn(env, qtbot):
+    ws, store, sessions, scripts, *_ = env
+    scripts["claude"] = ["WAIT"] + REPLY
+    ch = new_chat(store)
+    ws.post(ch.id, "@claude fix", "@claude почини")
+    [old] = store.threads(ch.id)
+    qtbot.waitUntil(lambda: ws.controller(old.id).busy, timeout=3000)
+    ws.continue_thread(old.id)
+    assert sessions[0].sent == ["fix"]  # the handoff waits for the running turn
+    sessions[0].script = REPLY
+    sessions[0].answer_permission("x", "once")  # releases WAIT
+    qtbot.waitUntil(lambda: len(store.threads(ch.id)) == 2, timeout=3000)
+    assert sessions[0].sent == ["fix", HANDOFF_PROMPT]
+
+
+@pytest.mark.parametrize("how", ["failed", "stopped"])
+def test_handoff_failure_moves_nothing(env, qtbot, how):
+    ws, store, sessions, *_ = env
+    ch = new_chat(store)
+    old = _idle_thread(ws, store, qtbot, ch)
+    [task] = store.tasks()
+    notes_before = len(env[4])
+    if how == "failed":
+        sessions[0].script = [lambda c, t: AgentFailed(c, "boom"), lambda c, t: TurnDone(c, 1, 1, 0.0)]
+    else:
+        sessions[0].script = ["WAIT", lambda c, t: Notice(c, "Stopped."), lambda c, t: TurnDone(c, 1, 1, 0.0)]
+    ws.continue_thread(old.id)
+    if how == "stopped":
+        qtbot.waitUntil(lambda: ws.controller(old.id).busy, timeout=3000)
+        ws.controller(old.id)._stop()
+    reason = "boom" if how == "failed" else "Stopped"
+    qtbot.waitUntil(lambda: f"Handoff note failed: {reason}. Nothing was moved."
+                    in [m.text_en for m in store.messages(old.id)], timeout=3000)
+    qtbot.wait(100)
+    assert len(store.threads(ch.id)) == 1 and store.thread(old.id).continued_in is None
+    assert store.task(task.id).thread_id == old.id and store.task(task.id).status == "needs_review"
+    assert len(env[4]) == notes_before  # no "Ready for review" for the handoff turn
+    assert ws.controller(old.id).composer.isEnabled()
+
+
+def test_new_thread_keeps_model_and_effort(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = new_chat(store)
+    ws.post(ch.id, "@claude fix", "@claude почини", choice=Choice("opus", "high"))
+    [old] = store.threads(ch.id)
+    qtbot.waitUntil(lambda: task_status(store, old.id) == "needs_review", timeout=3000)
+    ws.continue_thread(old.id)
+    qtbot.waitUntil(lambda: len(store.threads(ch.id)) == 2, timeout=3000)
+    new = store.threads(ch.id)[1]
+    assert (new.model, new.effort) == ("opus", "high")

@@ -74,9 +74,9 @@ def test_read_one_message(tmp_path):
     assert s.message(m.id).text_ru == "привет"
 
 
-def test_fresh_db_is_v4(tmp_path):
+def test_fresh_db_is_v5(tmp_path):
     s = Store(tmp_path / "p.db")
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 5
     assert not list(tmp_path.glob("*.bak"))
 
 
@@ -521,7 +521,7 @@ def test_migration_v3_to_v4_keeps_everything(tmp_path):
     db = tmp_path / "panel.db"
     _make_v3(db)
     s = Store(db)
-    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 5
     bak = sqlite3.connect(tmp_path / "panel.db.v3.bak")
     assert bak.execute("PRAGMA user_version").fetchone()[0] == 3  # the copy is taken before the change
     bak.close()
@@ -568,7 +568,7 @@ def test_migration_v1_and_v2_reach_v4(tmp_path):
     db1.parent.mkdir()
     _make_v1(db1)
     s1 = Store(db1)
-    assert s1._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert s1._db.execute("PRAGMA user_version").fetchone()[0] == 5
     assert s1.projects() == [] and s1.get_setting("theme", "default") == "neon"
     assert (db1.parent / "panel.db.v1.bak").exists()
     assert _thread(s1, model="opus").model == "opus"  # v4 tables work
@@ -577,7 +577,7 @@ def test_migration_v1_and_v2_reach_v4(tmp_path):
     db2.parent.mkdir()
     _make_v2(db2)
     s2 = Store(db2)
-    assert s2._db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert s2._db.execute("PRAGMA user_version").fetchone()[0] == 5
     assert (db2.parent / "panel.db.v2.bak").exists()
     [p] = s2.projects()
     [c] = s2.chats(p.id)
@@ -587,3 +587,66 @@ def test_migration_v1_and_v2_reach_v4(tmp_path):
     [m] = s2.messages(t.id)
     assert (m.text_ru, m.tokens_in, m.model) == ("привет", 5, None)
     assert s2.get_setting("theme", "default") == "neon"
+
+
+_V4_SCHEMA = """
+CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
+                       archived INTEGER NOT NULL DEFAULT 0, brief_ru TEXT NOT NULL DEFAULT '',
+                       brief_en TEXT, brief_en_of TEXT);
+CREATE TABLE chats (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
+                    archived INTEGER NOT NULL DEFAULT 0, brief_ru TEXT NOT NULL DEFAULT '', brief_en TEXT,
+                    brief_en_of TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE threads (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, title TEXT NOT NULL, agent TEXT NOT NULL,
+                      agent_session_id TEXT, archived INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT);
+CREATE TABLE messages (id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, role TEXT NOT NULL, text_ru TEXT,
+                       text_en TEXT, tokens_in INTEGER, tokens_out INTEGER,
+                       created_at TEXT NOT NULL DEFAULT (datetime('now')), model TEXT, effort TEXT);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO projects (id, name, path) VALUES (1, 'game', 'E:/Game');
+INSERT INTO chats (id, project_id, title) VALUES (2, 1, 'General');
+INSERT INTO threads VALUES (3, 2, 'wheel', 'claude', 'sid-3', 0, 'opus', 'high');
+INSERT INTO messages VALUES (4, 3, 'user', 'почини', 'fix', NULL, NULL, '2026-12-01 10:00:00', NULL, NULL);
+INSERT INTO messages VALUES (5, 3, 'agent', 'готово', 'done', 5, 9, '2026-12-01 10:01:00', 'opus', 'high');
+INSERT INTO settings VALUES ('theme', 'neon');
+PRAGMA user_version = 4;
+"""
+
+
+def test_migration_v4_to_v5(tmp_path):
+    db = tmp_path / "panel.db"
+    con = sqlite3.connect(db)
+    con.executescript(_V4_SCHEMA)
+    con.commit()
+    con.close()
+    s = Store(db)
+    assert s._db.execute("PRAGMA user_version").fetchone()[0] == 5
+    bak = sqlite3.connect(tmp_path / "panel.db.v4.bak")
+    assert bak.execute("PRAGMA user_version").fetchone()[0] == 4
+    bak.close()
+    t = s.thread(3)
+    assert (t.title, t.agent_session_id, t.model, t.effort, t.continued_in) == ("wheel", "sid-3", "opus", "high", None)
+    m4, m5 = s.messages(3)
+    assert (m4.text_ru, m4.hidden, m4.sdk_uuid) == ("почини", False, None)
+    assert (m5.text_en, m5.tokens_out, m5.model) == ("done", 9, "opus")
+    assert s.get_setting("theme", "default") == "neon"
+    assert Store(db).thread(3).title == "wheel"  # reopening a v5 base changes nothing
+
+
+def test_hidden_messages_left_out(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    a = s.add_message(t.id, "user", text_ru="первое", text_en="first")
+    b = s.add_message(t.id, "agent", text_en="second reply")
+    s.update_message(b.id, hidden=1, sdk_uuid="u-1")
+    assert [m.id for m in s.messages(t.id)] == [a.id]
+    assert [m.id for m in s.messages(t.id, include_hidden=True)] == [a.id, b.id]
+    assert s.message(b.id).hidden and s.message(b.id).sdk_uuid == "u-1"
+    assert s.search("second") == [] and len(s.search("first")) == 1
+    assert s.reply_count(t.id) == 0
+
+
+def test_thread_continued_in(tmp_path):
+    s = Store(tmp_path / "p.db")
+    t = _thread(s)
+    s.set_thread_continued_in(t.id, 99)
+    assert s.thread(t.id).continued_in == 99

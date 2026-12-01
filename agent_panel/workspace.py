@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Signal
 from agent_panel.agents.models import AGY_CATALOG, AgyModel, Choice, default_choice
 from agent_panel.app import (ATTACH_NOTICE, SessionFactory, ThreadController,
                              session_factory as default_session_factory)
-from agent_panel.orders import OrderError, check_refs, parse_order, strip_mention
+from agent_panel.orders import HANDOFF_TASK, OrderError, check_refs, parse_order, strip_mention
 from agent_panel.store import Agent, Chat, Project, Store, Thread
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.composer import FileRef
@@ -74,6 +74,7 @@ class Workspace(QObject):
             ctrl.turn_failed.connect(self._on_turn_failed)
             ctrl.permission_waiting.connect(self._on_permission_waiting)
             ctrl.message_translated.connect(self._on_message_translated)
+            ctrl.continue_requested.connect(self._on_continue_requested)
             self._controllers[thread_id] = ctrl
         return self._controllers[thread_id]
 
@@ -127,6 +128,42 @@ class Workspace(QObject):
         self.activity_changed.emit()
         return thread
 
+    def continue_thread(self, thread_id: int, extra_ru: str = "") -> None:
+        """The thread writes a handoff note (after its running turn); a new thread of the same chat, agent, model
+        and effort starts from it and takes over the task. extra_ru: Master's addition, translated like a message.
+        No note (failure, Stop): nothing moves, the old thread says why."""
+        self.controller(thread_id).write_handoff(
+            lambda note: note is not None and self._continue_from(thread_id, note, extra_ru))
+
+    def _on_continue_requested(self, thread_id: int) -> None:
+        self.continue_thread(thread_id)
+
+    def _continue_from(self, old_id: int, note_en: str, extra_ru: str) -> None:
+        if not self._store.thread_exists(old_id):  # deleted while the note was being written
+            return
+        old = self._store.thread(old_id)
+        new = self._store.add_thread(old.chat_id, f"{old.title} (cont.)", old.agent, old.model, old.effort)
+        self._store.set_thread_continued_in(old_id, new.id)
+        task = self._store.task_for_thread(old_id)
+        if task is not None:
+            self._store.update_task(task.id, thread_id=new.id, status="working")
+        self.controller(old_id).add_notice(f"Continued in #{new.id}")
+        line = f"↪ #{old_id} continued in #{new.id}"
+        self._store.add_feed(old.chat_id, "status", new.id, text_ru=line, text_en=line)
+        self.thread_opened.emit(new.id)
+        self.activity_changed.emit()
+        body_ru = f"↪ #{old_id}" + (f"\n\n{extra_ru}" if extra_ru.strip() else "")
+
+        def send(extra_en: str) -> None:
+            if self._store.thread_exists(new.id):
+                body_en = HANDOFF_TASK + (f"\n\n{extra_en}" if extra_en else "")
+                self.controller(new.id).send_order(body_en, body_ru, (), notes=[(old_id, "handoff note", note_en)])
+
+        if extra_ru.strip():
+            self.translate(extra_ru, lambda en: send(en or extra_ru))
+        else:
+            send("")
+
     def default_choice(self, agent: Agent) -> Choice:
         return default_choice(self._store, agent)
 
@@ -139,7 +176,8 @@ class Workspace(QObject):
                               (ctrl.turn_finished, self._on_turn_finished),
                               (ctrl.turn_failed, self._on_turn_failed),
                               (ctrl.permission_waiting, self._on_permission_waiting),
-                              (ctrl.message_translated, self._on_message_translated)):
+                              (ctrl.message_translated, self._on_message_translated),
+                              (ctrl.continue_requested, self._on_continue_requested)):
                 sig.disconnect(slot)
             ctrl.close()
             ctrl.widget.deleteLater()  # the window took it out of its pane before closing the thread

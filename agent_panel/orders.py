@@ -8,6 +8,14 @@ from agent_panel.store import Agent, Store
 AGENT_ALIASES = {"claude": "claude", "agy": "agy", "antigravity": "agy"}
 AGENT_LABELS = {"claude": "Claude Code", "agy": "Antigravity"}
 
+# Agents read these as is: keep the wording stable.
+HANDOFF_PROMPT = (
+    "Write a handoff note for a fresh session that will continue this work.\n"
+    "Include: the goal, what is done, decisions made and why, files touched, open problems, the next steps.\n"
+    "At most 300 words. Output only the note."
+)
+HANDOFF_TASK = "Continue the work described in the handoff note."
+
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _REF = re.compile(r"(?<![\w#])#(\d+)\b")
 

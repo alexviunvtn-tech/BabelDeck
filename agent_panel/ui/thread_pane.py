@@ -58,6 +58,7 @@ class ThreadPane(QWidget):
         row.addWidget(self.picker.model_combo)
         row.addWidget(self.picker.effort_combo)
         self._menu = QMenu(self)
+        self._menu.addAction(theme.icon("split"), "Continue in new thread…").triggered.connect(self._continue)
         for text, action, icon in (("Rename…", "rename", "chat"), ("Archive", "archive", "archive"),
                                    ("Delete…", "delete", "delete")):
             self._menu.addAction(theme.icon(icon), text).triggered.connect(
@@ -65,7 +66,7 @@ class ThreadPane(QWidget):
         menu_button = QToolButton()
         menu_button.setObjectName("ThreadMenuButton")
         menu_button.setText("…")
-        menu_button.setToolTip("Rename, archive or delete this thread")
+        menu_button.setToolTip("Continue in a new thread, rename, archive or delete this thread")
         menu_button.setPopupMode(QToolButton.InstantPopup)
         menu_button.setMenu(self._menu)
         for b in (self.done_button, self.return_button, self.split_button, menu_button, self.close_button):
@@ -110,6 +111,16 @@ class ThreadPane(QWidget):
     def ask_comment(self) -> str | None:
         text, ok = QInputDialog.getMultiLineText(self, "Return", "What should be fixed?")
         return text.strip() if ok and text.strip() else None
+
+    def ask_continue(self) -> str | None:
+        """Master's addition for the new thread ('' = nothing), or None on Cancel."""
+        text, ok = QInputDialog.getMultiLineText(self, "Continue in new thread", "Anything to add?")
+        return text.strip() if ok else None
+
+    def _continue(self) -> None:
+        extra = self.ask_continue()
+        if extra is not None:
+            self._ws.continue_thread(self.thread_id, extra)
 
     def _done(self) -> None:
         task = self._store.task_for_thread(self.thread_id)
