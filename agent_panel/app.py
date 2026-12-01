@@ -69,7 +69,8 @@ class ThreadController(QObject):
         self._background: dict[str, list] = {}  # task_id -> [kind, description, last_tool], while the session runs
         self.in_terminal = False  # memory only: after a restart the thread is a normal one again
 
-        self.view = ThreadView(theme, project.path, store.attachments_for_message)
+        self.view = ThreadView(theme, project.path, store.attachments_for_message, translate=self.translate_message)
+        self._import_jobs: dict[str, tuple[int, str]] = {}  # Translate on imported messages: job -> (id, field)
         self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path,
                                  commands=self._commands)
         self.widget = QWidget()
@@ -191,7 +192,9 @@ class ThreadController(QObject):
         if self.in_terminal:  # one writer per session: the terminal has it until Resume here
             self._add("notice", "Not sent: this thread is open in a terminal. Click Resume here, then send again.")
             return False
-        first = not any(m.role == "user" for m in self._store.messages(self.thread.id))
+        # briefs go only to the start of a new session: an imported thread's talk is already going
+        first = (self._store.thread(self.thread.id).imported_at is None
+                 and not any(m.role == "user" for m in self._store.messages(self.thread.id)))
         first_in_project = bool(files) and not self._store.has_attachments(self.project.id)
         m = self._store.add_message(self.thread.id, "user", text_ru=body_ru, text_en=body_en)
         for path_rel, name, kind in files:
@@ -358,7 +361,23 @@ class ThreadController(QObject):
 
     # ------------------------------------------------------------ translation results
 
+    def translate_message(self, message_id: int) -> None:
+        """Translate on an imported message: fills the missing language once; Show original then works."""
+        m = self._store.message(message_id)
+        if bool(m.text_ru) == bool(m.text_en) or any(i == message_id for i, _f in self._import_jobs.values()):
+            return
+        src, dst, field = ("ru", "en", "text_en") if m.text_ru else ("en", "ru", "text_ru")
+        self._n += 1
+        job = f"imp:{self.thread.id}:{self._n}"
+        self._import_jobs[job] = (message_id, field)
+        self._worker.submit(job, m.text_ru or m.text_en, src, dst)
+
     def _on_translated(self, job: str, result: str) -> None:
+        if not self._closed and job in self._import_jobs:
+            message_id, field = self._import_jobs.pop(job)
+            self._store.update_message(message_id, **{field: result})
+            self.view.update_message(self._store.message(message_id))
+            return
         if self._closed or job not in self._jobs:
             return  # another thread's job
         message_id = self._jobs.pop(job)
@@ -370,6 +389,11 @@ class ThreadController(QObject):
             self.message_translated.emit(message_id, result)
 
     def _on_translation_failed(self, job: str, error: str) -> None:
+        if not self._closed and job in self._import_jobs:
+            message_id, _field = self._import_jobs.pop(job)
+            self.view.update_message(self._store.message(message_id))  # Translate can be clicked again
+            self._add("notice", f"Translation failed. ({error})")
+            return
         if self._closed or job not in self._jobs:
             return
         if self._jobs.pop(job) is None:

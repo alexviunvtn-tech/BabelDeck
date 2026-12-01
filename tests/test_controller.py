@@ -270,3 +270,86 @@ def test_reply_signed_with_stamped_choice(qtbot, env):
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     [reply] = [m for m in store.messages(c.thread.id) if m.role == "agent"]
     assert (reply.model, reply.effort) == ("opus", None)
+
+
+# ------------------------------------------------------------ imported threads
+
+def _imported(store, agent="claude", messages=None, sid="old-sid"):
+    from agent_panel.importers import ImportedMessage as M
+    p = store.add_project("imp", Path("."))
+    chat = store.add_chat(p.id, "Imported")
+    if messages is None:
+        messages = [M("user", "почини подвеску", "2026-11-20T10:00:00Z"), M("agent", "Fixed the wheel.", "2026-11-20T10:01:00Z")]
+    t = store.add_imported_thread(chat.id, "old", agent, sid, messages, None)
+    return t, chat, p
+
+
+def _ctrl(qtbot, store, worker, t, chat, p, sessions, brief=None):
+    def factory(thread_id, cwd, sid):
+        s = FakeSession(thread_id, cwd, sid, REPLY)
+        sessions.append(s)
+        return s
+    ctrl = ThreadController(t, chat, p, store, worker, factory, load_theme("default"),
+                            brief=brief, chat_brief=brief)
+    qtbot.addWidget(ctrl.widget)
+    return ctrl
+
+
+@pytest.fixture
+def raw(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    store.set_setting("preview", "0")
+    worker = TranslationWorker(FakeTranslator())
+    worker.start()
+    made = []
+    yield store, worker, made
+    for c in made:
+        c.close()
+    worker.shutdown()
+
+
+def test_translate_fills_other_language_once(qtbot, raw):
+    store, worker, made = raw
+    t, chat, p = _imported(store)
+    ctrl = _ctrl(qtbot, store, worker, t, chat, p, [])
+    made.append(ctrl)
+    user, agent = store.messages(t.id)
+    submitted = []
+    real = worker.submit
+    worker.submit = lambda *a: (submitted.append(a), real(*a))
+    ctrl.translate_message(agent.id)
+    ctrl.translate_message(agent.id)  # a second click while it runs: no second job
+    ctrl.translate_message(user.id)
+    qtbot.waitUntil(lambda: bool(store.message(agent.id).text_ru and store.message(user.id).text_en), timeout=3000)
+    assert [(a[2], a[3]) for a in submitted] == [("en", "ru"), ("ru", "en")]
+    a, u = store.message(agent.id), store.message(user.id)
+    assert (a.text_ru, a.text_en) == ("[ru]Fixed the wheel.", "Fixed the wheel.")
+    assert (u.text_ru, u.text_en) == ("почини подвеску", "[en]почини подвеску")
+    ctrl.translate_message(agent.id)  # done already: nothing more
+    assert len(submitted) == 2
+    assert ctrl.view.bubble(agent.id).text.text() == "[ru]Fixed the wheel."
+    assert ctrl.view.bubble(agent.id).findChild(QPushButton, "TranslateButton").isHidden()
+
+
+def test_no_brief_on_first_message_of_imported_thread(qtbot, raw):
+    from agent_panel.importers import ImportedMessage as M
+    store, worker, made = raw
+    for i, messages in enumerate((None, [M("agent", "Hello", "")], [])):  # with history, without user messages, agy without history
+        t, chat, p = _imported(store, messages=messages, sid=f"imp-{i}")
+        sessions = []
+        ctrl = _ctrl(qtbot, store, worker, t, chat, p, sessions, brief=lambda: ("PROJECT BRIEF", True))
+        made.append(ctrl)
+        ctrl.composer.send_requested.emit("go on", "продолжай", [])
+        qtbot.waitUntil(lambda: len(sessions) == 1 and bool(sessions[0].sent), timeout=3000)
+        assert sessions[0].sent == ["go on"]
+
+
+def test_resume_uses_imported_session_id(qtbot, raw):
+    store, worker, made = raw
+    t, chat, p = _imported(store, agent="agy")
+    sessions = []
+    ctrl = _ctrl(qtbot, store, worker, t, chat, p, sessions)
+    made.append(ctrl)
+    ctrl.composer.send_requested.emit("what did I ask?", "что я просил?", [])
+    qtbot.waitUntil(lambda: bool(sessions), timeout=3000)
+    assert sessions[0].session_id == "old-sid"

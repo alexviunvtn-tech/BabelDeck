@@ -162,3 +162,34 @@ def test_chip_click_never_runs_a_file(qtbot, tmp_path, monkeypatch):
         qtbot.mouseClick(chip, Qt.LeftButton)
     folder = tmp_path / "in"
     assert [Path(p) for p in opened] == [folder] * 5 + [folder / "notes.md", folder / "spec.pdf", folder / "log.TXT"]
+
+
+# ------------------------------------------------------------ imported history
+
+def imp(id, role, ru=None, en=None):
+    return Message(id, 1, role, ru, en, None, None, "2026-11-20 10:00:00", imported=True)
+
+
+def test_imported_marker_and_translate_button(qtbot):
+    asked = []
+    v = ThreadView(load_theme("default"), translate=asked.append)
+    qtbot.addWidget(v)
+    v.show_messages([msg(1, "user", ru="живое", en="live"), imp(2, "notice", en="Some lines of this session could not be read."),
+                     imp(3, "user", ru="почини подвеску"), imp(4, "agent", en="Fixed."), imp(5, "tool", en="Read a.py"),
+                     imp(6, "agent", ru="готово", en="done")])
+    [label] = v.findChildren(QLabel, "ImportedLabel")
+    assert label.text() == "imported"
+    widgets = [v._layout.itemAt(i).widget() for i in range(v._layout.count() - 1)]
+    assert widgets.index(label) == widgets.index(v.bubble(2)) - 1  # above the first imported message
+    button = lambda mid: v.bubble(mid).findChild(QPushButton, "TranslateButton")  # noqa: E731
+    assert button(1) is None and button(6).isHidden()
+    assert not button(3).isHidden() and not button(4).isHidden()
+    button(4).click()
+    assert asked == [4] and button(4).text() == "Translating…" and not button(4).isEnabled()
+    v.update_message(imp(4, "agent", ru="Исправлено.", en="Fixed."))
+    assert button(4).isHidden()
+    assert v.bubble(4).text.text() == "Исправлено." and not v.bubble(4).toggle.isHidden()
+    v.update_message(imp(3, "user", ru="почини подвеску"))  # failed: the button is back
+    assert button(3).isEnabled() and button(3).text() == "Translate"
+    v.show_messages([imp(7, "agent", en="x")])  # a reload keeps one marker
+    assert len(v.findChildren(QLabel, "ImportedLabel")) == 1

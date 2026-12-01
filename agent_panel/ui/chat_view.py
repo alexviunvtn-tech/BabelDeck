@@ -35,7 +35,8 @@ def _text_label(name: str, markdown: bool) -> QLabel:
 class _Bubble(QFrame):
     """User or agent message: main text, folded original, token count."""
 
-    def __init__(self, m: Message, theme: Theme, root: Path | None = None, files: list[Attachment] = ()):
+    def __init__(self, m: Message, theme: Theme, root: Path | None = None, files: list[Attachment] = (),
+                 translate: Callable[[int], None] | None = None):
         super().__init__()
         self.setObjectName("UserBubble" if m.role == "user" else "AgentBubble")
         self.text = _text_label("MessageText", markdown=m.role == "agent")
@@ -46,9 +47,15 @@ class _Bubble(QFrame):
         self.toggle.clicked.connect(self._toggle)
         self.tokens = QLabel()
         self.tokens.setObjectName("TokenLabel")
+        self.translate = None
+        if m.imported and translate is not None:  # imported history comes as is: translated on demand
+            self.translate = QPushButton()
+            self.translate.setObjectName("TranslateButton")
+            self.translate.setIcon(theme.icon("original"))
+            self.translate.clicked.connect(lambda: self._translate(translate, m.id))
         lay = QVBoxLayout(self)
         for w in (self.text, chip_row(theme, root, files) if root else None, self.original, self.toggle,
-                  self.tokens):
+                  self.translate, self.tokens):
             if w is not None:
                 lay.addWidget(w)
         self.original.hide()  # after parenting: hiding a parentless widget does not stick
@@ -62,6 +69,15 @@ class _Bubble(QFrame):
         self.toggle.setVisible(bool(m.text_ru) and bool(other) and other != shown)
         self.tokens.setText(_tokens(m))
         self.tokens.setVisible(bool(self.tokens.text()))
+        if self.translate is not None:
+            self.translate.setText("Translate")
+            self.translate.setEnabled(True)
+            self.translate.setVisible(bool(m.text_ru) != bool(m.text_en))
+
+    def _translate(self, translate: Callable[[int], None], message_id: int) -> None:
+        self.translate.setText("Translating…")
+        self.translate.setEnabled(False)
+        translate(message_id)
 
     def _toggle(self) -> None:
         self.original.setHidden(not self.original.isHidden())
@@ -70,11 +86,13 @@ class _Bubble(QFrame):
 
 class ThreadView(QWidget):
     def __init__(self, theme: Theme, project_root: Path | None = None,
-                 attachments: Callable[[int], list[Attachment]] = lambda _message_id: []):
+                 attachments: Callable[[int], list[Attachment]] = lambda _message_id: [],
+                 translate: Callable[[int], None] | None = None):
         super().__init__()
         self.setObjectName("ThreadView")
         self._theme = theme
-        self._root, self._attachments = project_root, attachments
+        self._root, self._attachments, self._translate = project_root, attachments, translate
+        self._imported_label: QLabel | None = None  # above the first imported message
         self._items: dict[int, QWidget] = {}
         self._feed = QWidget()
         self._feed.setObjectName("ThreadFeed")
@@ -95,15 +113,24 @@ class ThreadView(QWidget):
         for w in self._items.values():
             w.deleteLater()
         self._items.clear()
+        if self._imported_label is not None:
+            self._imported_label.setParent(None)  # gone at once, deleted when Qt is ready
+            self._imported_label.deleteLater()
+            self._imported_label = None
         for m in messages:
             self.append(m)
 
     def append(self, m: Message) -> None:
+        if m.imported and self._imported_label is None:
+            self._imported_label = QLabel("imported")
+            self._imported_label.setObjectName("ImportedLabel")
+            self._imported_label.setToolTip("Copied from the agent's own session as is")
+            self.append_widget(self._imported_label)
         if m.role in _LINE_NAMES:
             w = _text_label(_LINE_NAMES[m.role], markdown=False)
             w.setText(m.text_ru or m.text_en or "")
         else:
-            w = _Bubble(m, self._theme, self._root, self._attachments(m.id) if self._root else [])
+            w = _Bubble(m, self._theme, self._root, self._attachments(m.id) if self._root else [], self._translate)
         self._items[m.id] = w
         self.append_widget(w)
 
