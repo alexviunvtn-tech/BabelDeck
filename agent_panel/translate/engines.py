@@ -14,6 +14,7 @@ class EngineSpec:
     target_token: dict[tuple[Lang, Lang], str] = field(default_factory=dict)
 
 
+LLAMA_RUNTIME = "llama-cpp-b12651"  # official llama.cpp DLLs in models/ (tools/convert_models.py)
 _TGEMMA = "translategemma-4b-it-Q4_K_M.gguf"
 _HYMT2 = "Hy-MT2-1.8B-Q8_0.gguf"
 ENGINES: dict[str, EngineSpec] = {e.id: e for e in [

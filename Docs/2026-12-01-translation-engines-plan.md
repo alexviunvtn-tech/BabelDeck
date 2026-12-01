@@ -126,8 +126,8 @@ class RoutedTranslator:
   - Перед загрузкой: напечатать лицензию модели (ссылку) и ждать `y`. После: **слить** файлы движка в `manifest.json`, не трогая записи других движков.
 - `engine.py`: `verify_engine(models_dir, engine_id) -> None` — проверяет только файлы движка (по префиксам его папок или имени `.gguf`), бросает `ModelIntegrityError`. `installed_engines(models_dir) -> list[str]` — движки, у которых все файлы есть в manifest и проходят проверку. Для `llama`-движков ещё нужно, чтобы импортировался `llama_cpp`. `verify_models` остаётся (проверяет весь manifest) для совместимости.
 
-- [ ] **Step 1: Тесты:** `test_manifest_merge_keeps_other_engines` (функция слияния вынесена в `tools/convert_models.py` как `merge_manifest(old, engine_files)` и импортируется в тест); `test_verify_engine_only_checks_its_files` (испорченный файл tc-big не роняет проверку opus); `test_installed_engines_skips_llama_without_package` (`monkeypatch` подменяет импорт `llama_cpp` на ошибку).
-- [ ] **Step 2–4: FAIL → реализовать → PASS.**
+- [x] **Step 1: Тесты:** `test_manifest_merge_keeps_other_engines` (функция слияния вынесена в `tools/convert_models.py` как `merge_manifest(old, engine_files)` и импортируется в тест); `test_verify_engine_only_checks_its_files` (испорченный файл tc-big не роняет проверку opus); `test_installed_engines_skips_llama_without_package` (`monkeypatch` подменяет импорт `llama_cpp` на ошибку).
+- [x] **Step 2–4: FAIL → реализовать → PASS.**
 - [ ] **Step 5: [Windows]** По очереди: `--engine tcbig`, `--engine tgemma4b`, `--engine hymt2` (только модели, прошедшие Task 0). Ожидается: `models\manifest.json` содержит все движки, и `python -c "from agent_panel.translate.engine import installed_engines; from agent_panel.paths import MODELS_DIR; print(installed_engines(MODELS_DIR))"` печатает их все.
 - [ ] **Step 6: Commit** `feat(translate): per-engine models, conversion and integrity`.
 

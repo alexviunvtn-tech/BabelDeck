@@ -28,7 +28,7 @@ BUILD = ROOT / "tools" / ".build"  # git-ignored: llama.cpp checkout, its binari
 LLAMA_CPP_TAG = "b12651"
 LLAMA_BIN_ZIP = f"llama-{LLAMA_CPP_TAG}-bin-win-cpu-x64.zip"
 LLAMA_BIN_SHA256 = "b2d794fa7587aba29f654d717ff9b73e31caeabf50a7766692903008bbe0855d"
-LLAMA_RUNTIME = f"llama-cpp-{LLAMA_CPP_TAG}"  # folder in models/ with the DLLs the app loads
+LLAMA_RUNTIME = f"llama-cpp-{LLAMA_CPP_TAG}"  # folder in models/ with the DLLs the app loads; same name in agent_panel/translate/engines.py
 LLAMA_RUNTIME_DLLS = {"llama.dll", "ggml.dll", "ggml-base.dll", "mtmd.dll", "libomp.dll"}  # + every ggml-cpu-*.dll
 
 CT2 = {
