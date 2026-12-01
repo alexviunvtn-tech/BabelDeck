@@ -25,7 +25,30 @@ uv pip install -p tools\.venv-convert\Scripts\python.exe ctranslate2 transformer
 tools\.venv-convert\Scripts\python tools\convert_models.py
 ```
 
-Хэши файлов пишутся в `models\manifest.json` и проверяются при каждом запуске.
+Хэши файлов пишутся в `models\manifest.json` и проверяются при каждом запуске. Перед загрузкой скрипт показывает ссылку на лицензию модели и ждёт ответа `y` или `да`.
+
+## Движки перевода
+
+Пульт умеет четыре движка. Движок выбирается в **Settings → Translation** отдельно для своих сообщений (`Your messages (ru → en)`) и ответов агентов (`Agent replies (en → ru)`). Смена применяется к следующему переводу, перезапуск не нужен. В списке только установленные движки. Если выбранного движка нет на диске, направление уходит на opus-mt, а в заставке будет `[FAIL]` с причиной.
+
+| Движок | Что нужно | Команда загрузки (в `tools\.venv-convert`) | Лицензия |
+|---|---|---|---|
+| opus-mt | только CTranslate2 | `tools\convert_models.py` | модели Helsinki-NLP |
+| opus-mt tc-big | только CTranslate2 | `tools\convert_models.py --engine tcbig` | CC-BY 4.0 |
+| TranslateGemma 4B | `.[llm]` + токен Hugging Face | `tools\convert_models.py --engine tgemma4b` | Gemma Terms of Use |
+| Hy-MT2 1.8B | `.[llm]` | `tools\convert_models.py --engine hymt2` | Tencent Hy Community License |
+
+Лицензию каждой модели ты читаешь и принимаешь сам. Для TranslateGemma её сначала нужно принять на странице модели на Hugging Face; токен (право Read) скрипт спросит, нигде не сохраняет. В `.venv-convert` для неё ещё нужны `protobuf<5` и `requests`.
+
+LLM-движкам нужен `llama-cpp-python` — только готовое CPU-колесо, без сборки:
+
+```powershell
+uv pip install -p .venv\Scripts\python.exe --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu --only-binary llama-cpp-python -e .[llm]
+```
+
+Собственные библиотеки этого колеса падают на процессорах без AVX-512, поэтому пульт берёт официальные DLL llama.cpp той же версии (`b12651`) из `models\llama-cpp-b12651\`. Их скачивает `convert_models.py` вместе с LLM-моделью. Подробности — `Docs/llm-probe-notes.md`.
+
+LLM-движки работают на процессоре (видеопамять остаётся Unreal Engine) и медленнее opus-mt: несколько секунд на фразу против долей секунды. Сравнение на одних и тех же фразах — `Docs/translation-compare.md` (пересобрать: `.venv\Scripts\python tools\eval_translation.py`). По умолчанию оба направления переводит TranslateGemma 4B.
 
 ## Запуск
 

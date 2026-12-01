@@ -220,15 +220,15 @@ def clean_llm_output(raw: str, source: str) -> str
 **Files:**
 - Modify: `README.md`, `CLAUDE.md`
 
-- [ ] **Step 1:** В README раздел «Движки перевода»:
+- [x] **Step 1:** В README раздел «Движки перевода»:
   - список четырёх движков, что каждому нужно (только CTranslate2 или `.[llm]`);
   - команды `tools/convert_models.py --engine …`;
   - лицензии (Gemma Terms of Use, Tencent Hy Community License) — читаются и принимаются самим пользователем;
   - выбор в **Settings → Translation**;
   - ссылка на `Docs/translation-compare.md`;
   - примечание: LLM-движки работают на CPU и медленнее opus-mt.
-- [ ] **Step 2:** `CLAUDE.md` — текущий план: этот файл выполнен.
-- [ ] **Step 3: Commit** `docs: translation engines`.
+- [x] **Step 2:** `CLAUDE.md` — текущий план: этот файл выполнен.
+- [x] **Step 3: Commit** `docs: translation engines`.
 
 ---
 
