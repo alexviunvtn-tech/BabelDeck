@@ -19,34 +19,34 @@ SYSTEM_APPEND = (
 DISALLOWED = ["AskUserQuestion", "ExitPlanMode"]
 
 
-def claude_message_to_events(chat_id: int, msg) -> list:
+def claude_message_to_events(thread_id: int, msg) -> list:
     if isinstance(msg, sdk.SystemMessage):
         sid = msg.data.get("session_id") if msg.subtype == "init" else None
-        return [SessionStarted(chat_id, sid)] if sid else []
+        return [SessionStarted(thread_id, sid)] if sid else []
     if isinstance(msg, sdk.AssistantMessage):
         out = []
         for block in msg.content:
             if isinstance(block, sdk.TextBlock) and block.text.strip():
-                out.append(AgentText(chat_id, block.text))
+                out.append(AgentText(thread_id, block.text))
             elif isinstance(block, sdk.ToolUseBlock):
-                out.append(ToolUse(chat_id, block.name, tool_summary(block.input or {})))
+                out.append(ToolUse(thread_id, block.name, tool_summary(block.input or {})))
         return out
     if isinstance(msg, sdk.ResultMessage):
         out = []
         if msg.is_error:
-            out.append(AgentFailed(chat_id, "; ".join(msg.errors or []) or msg.result or msg.subtype))
+            out.append(AgentFailed(thread_id, "; ".join(msg.errors or []) or msg.result or msg.subtype))
         u = msg.usage or {}
         tokens_in = (sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
                                                   "cache_read_input_tokens")) if u else None)
-        out.append(TurnDone(chat_id, tokens_in, u.get("output_tokens"), msg.total_cost_usd))
+        out.append(TurnDone(thread_id, tokens_in, u.get("output_tokens"), msg.total_cost_usd))
         return out
     return []
 
 
 class ClaudeSession(AgentSession):
-    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, cli_path: str | None = None,
+    def __init__(self, thread_id: int, cwd: Path, session_id: str | None, cli_path: str | None = None,
                  user_settings: bool = True, choice: Choice = Choice()):
-        super().__init__(chat_id, cwd, session_id, choice)
+        super().__init__(thread_id, cwd, session_id, choice)
         self._new_client = False  # the choice changed: the next turn starts a new client that resumes
         self._cli_path = cli_path
         self._user_settings = user_settings
@@ -98,7 +98,7 @@ class ClaudeSession(AgentSession):
         if self._ev_loop is None:
             self._ev_loop = asyncio.new_event_loop()
             self._thread = threading.Thread(target=self._ev_loop.run_forever, daemon=True,
-                                            name=f"claude-chat-{self.chat_id}")
+                                            name=f"claude-thread-{self.thread_id}")
             self._thread.start()
         return self._ev_loop
 
@@ -130,13 +130,13 @@ class ClaudeSession(AgentSession):
                     self._client = client
                 await self._client.query(text)
                 async for msg in self._client.receive_response():
-                    for e in claude_message_to_events(self.chat_id, msg):
+                    for e in claude_message_to_events(self.thread_id, msg):
                         if isinstance(e, SessionStarted):
                             self.session_id = e.session_id
                         if isinstance(e, AgentText):
-                            e = AgentText(e.chat_id, e.text_en, choice)
+                            e = AgentText(e.thread_id, e.text_en, choice)
                         if isinstance(e, AgentFailed) and self._stopping:
-                            e = Notice(self.chat_id, "Stopped.")
+                            e = Notice(self.thread_id, "Stopped.")
                         if isinstance(e, TurnDone):  # state first, so `busy` is already right when TurnDone arrives
                             self._finish_turn()
                             finished = True
@@ -145,7 +145,7 @@ class ClaudeSession(AgentSession):
                 await self._drop_client()
                 self._finish_turn()  # state first, so `busy` is already right when the failure arrives
                 finished = True
-                self.event.emit(AgentFailed(self.chat_id, f"{type(e).__name__}: {e}"))
+                self.event.emit(AgentFailed(self.thread_id, f"{type(e).__name__}: {e}"))
             finally:
                 if not finished:
                     self._finish_turn()
@@ -164,7 +164,7 @@ class ClaudeSession(AgentSession):
         fut = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
         # The card shows the full command: Master must see everything he allows.
-        self.event.emit(PermissionAsked(self.chat_id, request_id, tool_name, tool_summary(tool_input, limit=None)))
+        self.event.emit(PermissionAsked(self.thread_id, request_id, tool_name, tool_summary(tool_input, limit=None)))
         try:
             decision = await fut
         finally:
@@ -191,7 +191,7 @@ class ClaudeSession(AgentSession):
             try:
                 await self._client.interrupt()
             except Exception as e:
-                self.event.emit(Notice(self.chat_id, f"Stop failed: {e}"))
+                self.event.emit(Notice(self.thread_id, f"Stop failed: {e}"))
 
     async def _drop_client(self) -> None:
         client, self._client = self._client, None

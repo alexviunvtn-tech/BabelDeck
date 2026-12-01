@@ -1,4 +1,4 @@
-"""Events an agent session sends to the panel. All carry chat_id so they land in the right chat."""
+"""Events an agent session sends to the panel. All carry thread_id so they land in the right thread."""
 from dataclasses import dataclass
 
 from .models import Choice
@@ -6,27 +6,27 @@ from .models import Choice
 
 @dataclass(frozen=True)
 class SessionStarted:
-    chat_id: int
+    thread_id: int
     session_id: str
 
 
 @dataclass(frozen=True)
 class AgentText:
-    chat_id: int
+    thread_id: int
     text_en: str
     choice: Choice | None = None  # model and effort of the turn that wrote it; sessions stamp it on emit
 
 
 @dataclass(frozen=True)
 class ToolUse:
-    chat_id: int
+    thread_id: int
     name: str
     summary: str
 
 
 @dataclass(frozen=True)
 class PermissionAsked:
-    chat_id: int
+    thread_id: int
     request_id: str
     tool: str
     summary: str
@@ -34,7 +34,7 @@ class PermissionAsked:
 
 @dataclass(frozen=True)
 class TurnDone:
-    chat_id: int
+    thread_id: int
     tokens_in: int | None
     tokens_out: int | None
     cost_usd: float | None
@@ -42,13 +42,13 @@ class TurnDone:
 
 @dataclass(frozen=True)
 class Notice:
-    chat_id: int
+    thread_id: int
     text_en: str
 
 
 @dataclass(frozen=True)
 class AgentFailed:
-    chat_id: int
+    thread_id: int
     message: str
 
 

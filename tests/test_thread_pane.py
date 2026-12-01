@@ -24,17 +24,17 @@ def env(qtbot, tmp_path):
     script = {"value": REPLY}
 
     def session_factory(chat, _store):
-        def make(chat_id, cwd, sid):
-            s = FakeSession(chat_id, cwd, sid, script["value"])
+        def make(thread_id, cwd, sid):
+            s = FakeSession(thread_id, cwd, sid, script["value"])
             sessions.append(s)
             return s
         return make
 
     ws = Workspace(store, worker, load_theme("default"), session_factory=session_factory)
-    ch = store.add_channel("game", Path("."))
+    ch = store.add_chat(store.add_project("game", Path(".")).id, 'General')
 
-    def pane(chat_id):
-        p = ThreadPane(ws.controller(chat_id), store, ws, load_theme("default"))
+    def pane(thread_id):
+        p = ThreadPane(ws.controller(thread_id), store, ws, load_theme("default"))
         qtbot.addWidget(p)
         return p
 
@@ -51,12 +51,12 @@ def test_header_shows_thread(env):
     store, ws, ch, pane, sessions, script = env
     script["value"] = ["WAIT"]
     ws.post(ch.id, "@agy fix", "@agy почини")
-    [chat] = store.chats(ch.id)
+    [chat] = store.threads(ch.id)
     p = pane(chat.id)
     assert p.objectName() == "ThreadPane"
     assert p.findChild(QLabel, "ThreadTitle").text() == f"#{chat.id} почини"
     assert p.findChild(QLabel, "ThreadStatus").text() == "working"
-    assert p.chat_id == chat.id
+    assert p.thread_id == chat.id
     assert ws.controller(chat.id).widget.parent() is not None
     sessions[0].close()
 
@@ -64,26 +64,26 @@ def test_header_shows_thread(env):
 def test_done_return_enabled_only_in_review(env, qtbot):
     store, ws, ch, pane, *_ = env
     ws.post(ch.id, "@claude fix", "@claude почини")
-    [chat] = store.chats(ch.id)
+    [chat] = store.threads(ch.id)
     p = pane(chat.id)
-    qtbot.waitUntil(lambda: store.task_for_chat(chat.id).status == "needs_review", timeout=3000)
+    qtbot.waitUntil(lambda: store.task_for_thread(chat.id).status == "needs_review", timeout=3000)
     qtbot.waitUntil(lambda: btn(p, "DoneButton").isEnabled(), timeout=3000)
     assert btn(p, "ReturnButton").isEnabled()
     assert p.findChild(QLabel, "ThreadStatus").text() == "needs review"
     btn(p, "DoneButton").click()
-    assert store.task_for_chat(chat.id).status == "done"
+    assert store.task_for_thread(chat.id).status == "done"
     assert not btn(p, "DoneButton").isEnabled() and not btn(p, "ReturnButton").isEnabled()
 
 
 def test_return_asks_comment_and_calls_workspace(env, qtbot):
     store, ws, ch, pane, sessions, _ = env
     ws.post(ch.id, "@claude fix", "@claude почини")
-    [chat] = store.chats(ch.id)
+    [chat] = store.threads(ch.id)
     p = pane(chat.id)
     qtbot.waitUntil(lambda: btn(p, "ReturnButton").isEnabled(), timeout=3000)
     p.ask_comment = lambda: None  # Cancel: nothing happens
     btn(p, "ReturnButton").click()
-    assert store.task_for_chat(chat.id).status == "needs_review"
+    assert store.task_for_thread(chat.id).status == "needs_review"
     p.ask_comment = lambda: "переделай ось"
     btn(p, "ReturnButton").click()
     qtbot.waitUntil(lambda: sessions[0].sent[-1] == "[en]переделай ось", timeout=3000)
@@ -94,7 +94,7 @@ def test_split_and_close_buttons(env, qtbot):
     store, ws, ch, pane, sessions, script = env
     script["value"] = [lambda c, t: TurnDone(c, None, None, None)]
     ws.post(ch.id, "@claude fix", "@claude почини")
-    [chat] = store.chats(ch.id)
+    [chat] = store.threads(ch.id)
     p = pane(chat.id)
     with qtbot.waitSignal(p.split_requested, timeout=1000) as sig:
         btn(p, "SplitButton").click()
@@ -107,14 +107,14 @@ def test_split_and_close_buttons(env, qtbot):
 def test_return_with_missing_ref_shows_hint(env, qtbot):
     store, ws, ch, pane, sessions, _ = env
     ws.post(ch.id, "@claude fix", "@claude почини")
-    [chat] = store.chats(ch.id)
+    [chat] = store.threads(ch.id)
     p = pane(chat.id)
     qtbot.waitUntil(lambda: btn(p, "ReturnButton").isEnabled(), timeout=3000)
     p.ask_comment = lambda: "как в #999"
     btn(p, "ReturnButton").click()
     hint = ws.controller(chat.id).composer.hint_label
     assert hint.text() == "Thread #999 not found" and not hint.isHidden()
-    assert store.task_for_chat(chat.id).status == "needs_review"
+    assert store.task_for_thread(chat.id).status == "needs_review"
 
 
 # ---------------------------------------------------------------- model and effort
@@ -133,7 +133,7 @@ def enabled(c):
 
 def test_header_lists_claude_models_with_default(env):
     store, ws, ch, pane, *_ = env
-    chat = store.add_chat(ch.id, "t", "claude", model="sonnet")
+    chat = store.add_thread(ch.id, "t", "claude", model="sonnet")
     p = pane(chat.id)
     assert items(combo(p, "ModelCombo")) == ["Default", "fable", "opus", "sonnet", "haiku"]
     assert combo(p, "ModelCombo").currentText() == "sonnet"
@@ -143,7 +143,7 @@ def test_header_lists_claude_models_with_default(env):
 
 def test_header_keeps_unknown_claude_name(env):
     store, ws, ch, pane, *_ = env
-    chat = store.add_chat(ch.id, "t", "claude", model="claude-opus-5-5")
+    chat = store.add_thread(ch.id, "t", "claude", model="claude-opus-5-5")
     assert combo(pane(chat.id), "ModelCombo").currentText() == "claude-opus-5-5"
 
 
@@ -151,7 +151,7 @@ def test_header_agy_disables_unsupported_effort(env):
     store, ws, ch, pane, *_ = env
     ws.agy_models = lambda: [AgyModel("gemini-4-neon", "Gemini 4 Neon", ("low", "high")),
                              AgyModel("gemini-pro-orchestrator", "Orchestrator (Carbon)", ())]
-    chat = store.add_chat(ch.id, "t", "agy", model="gemini-4-neon", effort="high")
+    chat = store.add_thread(ch.id, "t", "agy", model="gemini-4-neon", effort="high")
     p = pane(chat.id)
     model, effort = combo(p, "ModelCombo"), combo(p, "EffortCombo")
     assert items(model) == ["Default", "Gemini 4 Neon", "Orchestrator (Carbon)"]
@@ -161,21 +161,21 @@ def test_header_agy_disables_unsupported_effort(env):
     assert enabled(effort) == ["Default", "low", "high"]
     model.setCurrentIndex(2)
     assert enabled(effort) == ["Default"] and effort.currentText() == "Default"
-    assert (store.chat(chat.id).model, store.chat(chat.id).effort) == ("gemini-pro-orchestrator", None)
+    assert (store.thread(chat.id).model, store.thread(chat.id).effort) == ("gemini-pro-orchestrator", None)
 
 
 def test_header_agy_empty_catalog(env):
     store, ws, ch, pane, *_ = env
-    chat = store.add_chat(ch.id, "t", "agy")
+    chat = store.add_thread(ch.id, "t", "agy")
     model = combo(pane(chat.id), "ModelCombo")
     assert items(model) == ["Default"] and "agy models returned nothing" in model.toolTip()
 
 
 def test_header_change_calls_controller(env):
     store, ws, ch, pane, *_ = env
-    chat = store.add_chat(ch.id, "t", "claude")
+    chat = store.add_thread(ch.id, "t", "claude")
     p = pane(chat.id)
     combo(p, "ModelCombo").setCurrentText("opus")
     combo(p, "EffortCombo").setCurrentText("high")
-    assert (store.chat(chat.id).model, store.chat(chat.id).effort) == ("opus", "high")
+    assert (store.thread(chat.id).model, store.thread(chat.id).effort) == ("opus", "high")
     assert store.messages(chat.id)[-1].text_en == "Model: opus · Effort: high — from your next message."

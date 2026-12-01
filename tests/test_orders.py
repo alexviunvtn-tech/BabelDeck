@@ -41,24 +41,24 @@ def store(tmp_path):
     return Store(tmp_path / "p.db")
 
 
-def test_check_refs_missing_and_foreign_channel(store):
-    a = store.add_channel("a", Path("E:/A"))
-    b = store.add_channel("b", Path("E:/B"))
-    mine = store.add_chat(a.id, "t", "claude")
-    other = store.add_chat(b.id, "t", "claude")
+def test_check_refs_missing_and_foreign_chat(store):
+    a = store.add_chat(store.add_project("a", Path("E:/A")).id, "General")
+    b = store.add_chat(store.add_project("b", Path("E:/B")).id, "General")
+    mine = store.add_thread(a.id, "t", "claude")
+    other = store.add_thread(b.id, "t", "claude")
     check_refs(parse_order(f"#{mine.id}"), store, a.id)  # no error
     with pytest.raises(OrderError, match=r"^Thread #999 not found$"):
         check_refs(parse_order("#999"), store, a.id)
     with pytest.raises(OrderError, match=f"^Thread #{other.id} not found$"):
         check_refs(parse_order(f"#{other.id}"), store, a.id)
-    gone = store.add_chat(a.id, "x", "agy")
-    store.delete_chat(gone.id)
+    gone = store.add_thread(a.id, "x", "agy")
+    store.delete_thread(gone.id)
     with pytest.raises(OrderError, match=f"^Thread #{gone.id} not found$"):
         check_refs(parse_order(f"#{gone.id}"), store, a.id)
 
 
 def test_thread_summary_is_last_agent_reply(store):
-    t = store.add_chat(store.add_channel("a", Path("E:/A")).id, "t", "claude")
+    t = store.add_thread(store.add_chat(store.add_project("a", Path("E:/A")).id, "General").id, "t", "claude")
     assert thread_summary_en(store, t.id) == ""
     store.add_message(t.id, "agent", text_en="first")
     store.add_message(t.id, "agent", text_en="x" * 3000)

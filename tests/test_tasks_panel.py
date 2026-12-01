@@ -27,8 +27,8 @@ def env(qtbot, tmp_path):
         return make
 
     ws = Workspace(store, worker, load_theme("default"), session_factory=factory)
-    ch = store.add_channel("game", Path("."))
-    other = store.add_channel("other", Path("."))
+    ch = store.add_chat(store.add_project("game", Path(".")).id, 'General')
+    other = store.add_chat(store.add_project("other", Path(".")).id, 'General')
     store.add_task(other.id, "чужая")
 
     def panel():
@@ -53,7 +53,7 @@ def column(p, col):
 def test_lists_channel_tasks_with_status(env):
     store, ws, ch, panel, _ = env
     store.add_task(ch.id, "почини колесо")
-    chat = store.add_chat(ch.id, "t", "agy")
+    chat = store.add_thread(ch.id, "t", "agy")
     store.add_task(ch.id, "покрась", "agy", chat.id, "needs_review")
     p = panel()
     assert p.objectName() == "TasksPanel" and not p.isModal()
@@ -72,7 +72,7 @@ def test_add_task_creates_todo(env):
     p.ask_title = lambda: "новая задача"
     p.add_button.click()
     [t] = store.tasks(ch.id)
-    assert (t.title, t.status, t.agent, t.chat_id) == ("новая задача", "todo", None, None)
+    assert (t.title, t.status, t.agent, t.thread_id) == ("новая задача", "todo", None, None)
     assert column(p, 1) == ["новая задача"]
 
 
@@ -85,13 +85,13 @@ def test_assign_opens_thread(env, qtbot):
     with qtbot.waitSignal(p.thread_requested, timeout=1000) as sig:
         p.assign_button.click()
     got = store.task(t.id)
-    assert (got.status, got.agent, got.chat_id) == ("working", "agy", sig.args[0])
+    assert (got.status, got.agent, got.thread_id) == ("working", "agy", sig.args[0])
     assert column(p, 0) == ["working"]
 
 
 def test_buttons_follow_status(env):
     store, ws, ch, panel, _ = env
-    chat = store.add_chat(ch.id, "t", "claude")
+    chat = store.add_thread(ch.id, "t", "claude")
     store.add_task(ch.id, "todo")
     store.add_task(ch.id, "review", "claude", chat.id, "needs_review")
     store.add_task(ch.id, "done", "claude", chat.id, "done")
@@ -111,8 +111,8 @@ def test_buttons_follow_status(env):
 def test_done_return_delete_and_open(env, qtbot):
     store, ws, ch, panel, sessions = env
     ws.post(ch.id, "@claude go", "@claude иди")
-    [chat] = store.chats(ch.id)
-    task = store.task_for_chat(chat.id)
+    [chat] = store.threads(ch.id)
+    task = store.task_for_thread(chat.id)
     store.update_task(task.id, status="needs_review")
     p = panel()
     p.refresh()
@@ -131,12 +131,12 @@ def test_done_return_delete_and_open(env, qtbot):
     assert store.task(task.id).status == "done"
     table(p).selectRow(0)
     p.delete_button.click()
-    assert store.tasks(ch.id) == [] and store.chat_exists(chat.id)  # the thread stays
+    assert store.tasks(ch.id) == [] and store.thread_exists(chat.id)  # the thread stays
 
 
 def test_double_click_requests_thread(env, qtbot):
     store, ws, ch, panel, _ = env
-    chat = store.add_chat(ch.id, "t", "claude")
+    chat = store.add_thread(ch.id, "t", "claude")
     store.add_task(ch.id, "x", "claude", chat.id, "working")
     p = panel()
     with qtbot.waitSignal(p.thread_requested, timeout=1000) as sig:

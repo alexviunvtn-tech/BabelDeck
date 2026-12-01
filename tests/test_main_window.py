@@ -20,8 +20,8 @@ def env(qtbot, tmp_path):
     theme = load_theme("default")
     ws = Workspace(store, worker, theme,
                    session_factory=lambda chat, _s: lambda cid, cwd, sid: FakeSession(cid, cwd, sid, ["WAIT"]))
-    ch = store.add_channel("game", Path("."))
-    chats = [store.add_chat(ch.id, f"t{i}", "claude") for i in range(3)]
+    ch = store.add_chat(store.add_project("game", Path(".")).id, "General")
+    chats = [store.add_thread(ch.id, f"t{i}", "claude") for i in range(3)]
     w = MainWindow(store, theme, ws)
     qtbot.addWidget(w)
     yield w, store, ws, ch, chats
@@ -88,9 +88,9 @@ def test_close_pane(env):
 
 def test_channel_selected_shows_channel_view(env, qtbot):
     w, store, ws, ch, (a, b, c) = env
-    w.sidebar.select_channel(ch.id)
+    w.sidebar.select_project(ch.project_id)
     view = w.center.currentWidget()
-    assert isinstance(view, ChannelView) and view.channel_id == ch.id
+    assert isinstance(view, ChannelView) and view.chat_id == ch.id
     view.thread_requested.emit(b.id)
     assert w.pane_ids() == [b.id]
 
@@ -98,7 +98,7 @@ def test_channel_selected_shows_channel_view(env, qtbot):
 def test_posting_opens_the_new_thread(env):
     w, store, ws, ch, _ = env
     ws.post(ch.id, "@agy go", "@agy иди")
-    new = store.chats(ch.id)[-1]
+    new = store.threads(ch.id)[-1]
     assert w.pane_ids() == [new.id]
 
 
@@ -111,11 +111,11 @@ def test_thread_status_reaches_sidebar(env, qtbot):
 def test_brief_button_opens_editor(env):
     from agent_panel.ui.brief_editor import BriefEditor
     w, store, ws, ch, _ = env
-    w.show_channel(ch.id)
-    w.channel_view(ch.id).header.brief_button.click()
+    w.show_chat(ch.id)
+    w.feed_view(ch.id).header.brief_button.click()
     [ed] = [d for d in w.findChildren(BriefEditor) if d.isVisible()]
-    assert ed.channel_id == ch.id
-    w.channel_view(ch.id).header.brief_button.click()  # a second click raises the same editor
+    assert ed.project_id == ch.project_id
+    w.feed_view(ch.id).header.brief_button.click()  # a second click raises the same editor
     assert len([d for d in w.findChildren(BriefEditor) if d.isVisible()]) == 1
 
 
@@ -134,8 +134,8 @@ def test_tasks_button_opens_panel_and_threads(env, qtbot):
     from agent_panel.ui.tasks_panel import TasksPanel
     w, store, ws, ch, (a, b, c) = env
     store.add_task(ch.id, "x", "claude", b.id, "working")
-    w.show_channel(ch.id)
-    view = w.channel_view(ch.id)
+    w.show_chat(ch.id)
+    view = w.feed_view(ch.id)
     view.header.tasks_button.click()
     [panel] = [d for d in w.findChildren(TasksPanel) if d.isVisible()]
     panel.thread_requested.emit(b.id)
@@ -161,12 +161,12 @@ def test_search_from_sidebar(env, qtbot):
     from agent_panel.ui.search_view import SearchView
     w, store, ws, ch, (a, b, c) = env
     store.add_message(b.id, "user", text_ru="почини колесо")
-    store.set_brief(ch.id, "про колесо")
+    store.set_project_brief(ch.project_id, "про колесо")
     w.sidebar.search_submitted.emit("колесо")
     view = w.center.currentWidget()
     assert isinstance(view, SearchView)
     view.thread_requested.emit(b.id)
     assert w.pane_ids() == [b.id]
-    view.channel_requested.emit(ch.id)
+    view.project_requested.emit(ch.project_id)
     assert isinstance(w.center.currentWidget(), ChannelView)
-    assert w.sidebar.current_channel() == ch.id
+    assert w.sidebar.current_project() == ch.project_id

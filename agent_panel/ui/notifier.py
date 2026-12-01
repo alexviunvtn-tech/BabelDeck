@@ -11,10 +11,10 @@ from .theme import Theme
 
 
 class Notifier(QObject):
-    open_requested = Signal(int)  # chat_id of the last shown notification, when Master clicks it
+    open_requested = Signal(int)  # thread_id of the last shown notification, when Master clicks it
 
     def __init__(self, theme: Theme, store: Store, is_visible: Callable[[int], bool]):
-        """is_visible(chat_id): Master sees that thread right now (its pane is open and the window is active)."""
+        """is_visible(thread_id): Master sees that thread right now (its pane is open and the window is active)."""
         super().__init__()
         self._store, self._is_visible = store, is_visible
         self._last: int | None = None
@@ -25,12 +25,12 @@ class Notifier(QObject):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
 
-    def show(self, title: str, body: str, chat_id: int) -> None:
+    def show(self, title: str, body: str, thread_id: int) -> None:
         if self._store.get_setting("notifications", "1") == "0":
             return
-        if not QSystemTrayIcon.isSystemTrayAvailable() or self._is_visible(chat_id):
+        if not QSystemTrayIcon.isSystemTrayAvailable() or self._is_visible(thread_id):
             return
-        self._last = chat_id
+        self._last = thread_id
         self.tray.showMessage(title, body, QSystemTrayIcon.Information, 8000)
 
     def _clicked(self) -> None:

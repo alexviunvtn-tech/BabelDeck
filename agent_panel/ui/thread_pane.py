@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
                                QVBoxLayout, QWidget)
 
 from agent_panel.agents.models import Choice
-from agent_panel.app import ChatController
+from agent_panel.app import ThreadController
 from agent_panel.orders import OrderError
 from agent_panel.store import Store
 from agent_panel.workspace import Workspace
@@ -17,21 +17,21 @@ _STATUS_TEXT = {"todo": "to do", "working": "working", "needs_review": "needs re
 
 
 class ThreadPane(QWidget):
-    split_requested = Signal(int)  # chat_id
-    close_requested = Signal(int)  # chat_id
-    thread_action = Signal(int, str)  # chat_id, rename | archive | delete
+    split_requested = Signal(int)  # thread_id
+    close_requested = Signal(int)  # thread_id
+    thread_action = Signal(int, str)  # thread_id, rename | archive | delete
 
-    def __init__(self, controller: ChatController, store: Store, workspace: Workspace, theme: Theme):
+    def __init__(self, controller: ThreadController, store: Store, workspace: Workspace, theme: Theme):
         super().__init__()
         self.setObjectName("ThreadPane")
         self.controller = controller
-        self.chat_id = controller.chat.id
+        self.thread_id = controller.thread.id
         self._store, self._ws = store, workspace
 
         header = QFrame()
         header.setObjectName("ThreadHeader")
         icon = QLabel()
-        icon.setPixmap(theme.icon(controller.chat.agent).pixmap(18, 18))
+        icon.setPixmap(theme.icon(controller.thread.agent).pixmap(18, 18))
         self.title = QLabel()
         self.title.setObjectName("ThreadTitle")
         self.status = QLabel()
@@ -44,15 +44,16 @@ class ThreadPane(QWidget):
         self.close_button = self._button("Close", "ClosePaneButton", theme.icon("deny"), "Close this pane")
         self.done_button.clicked.connect(self._done)
         self.return_button.clicked.connect(self._return)
-        self.split_button.clicked.connect(lambda: self.split_requested.emit(self.chat_id))
-        self.close_button.clicked.connect(lambda: self.close_requested.emit(self.chat_id))
+        self.split_button.clicked.connect(lambda: self.split_requested.emit(self.thread_id))
+        self.close_button.clicked.connect(lambda: self.close_requested.emit(self.thread_id))
         row = QHBoxLayout(header)
         row.addWidget(icon)
         row.addWidget(self.title, 1)
         row.addWidget(self.status)
-        chat = store.chat(self.chat_id)
+        thread = store.thread(self.thread_id)
         self.picker = ChoicePicker(restart_hint=True)
-        self.picker.fill(chat.agent, Choice(chat.model, chat.effort), workspace.agy_models() if chat.agent == "agy" else [])
+        self.picker.fill(thread.agent, Choice(thread.model, thread.effort),
+                         workspace.agy_models() if thread.agent == "agy" else [])
         self.picker.changed.connect(controller.set_choice)
         row.addWidget(self.picker.model_combo)
         row.addWidget(self.picker.effort_combo)
@@ -60,7 +61,7 @@ class ThreadPane(QWidget):
         for text, action, icon in (("Rename…", "rename", "chat"), ("Archive", "archive", "archive"),
                                    ("Delete…", "delete", "delete")):
             self._menu.addAction(theme.icon(icon), text).triggered.connect(
-                lambda _=False, a=action: self.thread_action.emit(self.chat_id, a))
+                lambda _=False, a=action: self.thread_action.emit(self.thread_id, a))
         menu_button = QToolButton()
         menu_button.setObjectName("ThreadMenuButton")
         menu_button.setText("…")
@@ -93,11 +94,11 @@ class ThreadPane(QWidget):
         self.controller.widget.setParent(None)
 
     def refresh(self) -> None:
-        if not self._store.chat_exists(self.chat_id):
+        if not self._store.thread_exists(self.thread_id):
             return
-        chat = self._store.chat(self.chat_id)
-        self.title.setText(f"#{chat.id} {chat.title}")
-        task = self._store.task_for_chat(self.chat_id)
+        thread = self._store.thread(self.thread_id)
+        self.title.setText(f"#{thread.id} {thread.title}")
+        task = self._store.task_for_thread(self.thread_id)
         self.status.setText(_STATUS_TEXT[task.status] if task else "")
         self.status.setProperty("status", task.status if task else "")
         self.status.style().unpolish(self.status)
@@ -111,12 +112,12 @@ class ThreadPane(QWidget):
         return text.strip() if ok and text.strip() else None
 
     def _done(self) -> None:
-        task = self._store.task_for_chat(self.chat_id)
+        task = self._store.task_for_thread(self.thread_id)
         if task is not None:
             self._ws.mark_done(task.id)
 
     def _return(self) -> None:
-        task = self._store.task_for_chat(self.chat_id)
+        task = self._store.task_for_thread(self.thread_id)
         comment = self.ask_comment() if task is not None else None
         if comment:
             try:

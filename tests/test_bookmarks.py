@@ -19,7 +19,7 @@ def opened(monkeypatch):
 @pytest.fixture
 def bar(qtbot, tmp_path):
     store = Store(tmp_path / "p.db")
-    ch = store.add_channel("game", Path("."))
+    ch = store.add_project("game", Path("."))
     b = BookmarksBar(ch.id, store, load_theme("default"))
     qtbot.addWidget(b)
     return b, store, ch

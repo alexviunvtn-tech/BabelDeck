@@ -13,15 +13,15 @@ _STATUS = {"empty": "No brief yet", "translating": "Translating…", "translated
 
 
 class BriefEditor(QDialog):
-    def __init__(self, channel_id: int, store: Store, workspace: Workspace, theme: Theme,
+    def __init__(self, project_id: int, store: Store, workspace: Workspace, theme: Theme,
                  parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("BriefEditor")
-        self.setWindowTitle(f"Brief — # {store.channel(channel_id).name}")
-        self.channel_id = channel_id
+        self.setWindowTitle(f"Brief — # {store.project(project_id).name}")
+        self.project_id = project_id
         self._ws = workspace
 
-        self.text = QPlainTextEdit(store.channel(channel_id).brief_ru)
+        self.text = QPlainTextEdit(store.project(project_id).brief_ru)
         self.text.setObjectName("BriefText")
         self.text.setPlaceholderText("Goals, rules, key paths… Every new thread starts with this brief.")
         self.preview = QLabel()
@@ -58,17 +58,17 @@ class BriefEditor(QDialog):
 
     def save(self) -> None:
         """Stays open: the status line shows when the translation is ready."""
-        self._ws.save_brief(self.channel_id, self.text.toPlainText().strip())
+        self._ws.save_brief(self.project_id, self.text.toPlainText().strip())
 
     def _update_preview(self) -> None:
         self.preview.setText(self.text.toPlainText())
 
-    def _on_brief_changed(self, channel_id: int) -> None:
-        if channel_id == self.channel_id:
+    def _on_brief_changed(self, project_id: int) -> None:
+        if project_id == self.project_id:
             self._update_status()
 
     def _update_status(self) -> None:
-        state = self._ws.brief_state(self.channel_id)
+        state = self._ws.brief_state(self.project_id)
         self.status.setText(_STATUS[state])
         self.status.setProperty("state", state)
         self.status.style().unpolish(self.status)

@@ -12,9 +12,9 @@ Decision = Literal["once", "chat", "deny"]
 class AgentSession(QObject):
     event = Signal(object)  # one of agents.events.*; may be emitted from a background thread
 
-    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, choice: Choice = Choice()):
+    def __init__(self, thread_id: int, cwd: Path, session_id: str | None, choice: Choice = Choice()):
         super().__init__()
-        self.chat_id = chat_id
+        self.thread_id = thread_id
         self.cwd = cwd
         self.session_id = session_id
         self._busy = False

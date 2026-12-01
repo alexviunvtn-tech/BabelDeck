@@ -1,4 +1,4 @@
-"""Orders in a channel: '@agent' as the first word starts a thread, '#N' pulls in another thread's result."""
+"""Orders in a chat: '@agent' as the first word starts a thread, '#N' pulls in another thread's result."""
 import re
 from dataclasses import dataclass
 
@@ -43,24 +43,24 @@ def strip_mention(text_en: str) -> str:
     return (rest[0] if rest else "") if first.lstrip("@").rstrip(",:;.!?").lower() in AGENT_ALIASES else text_en
 
 
-def check_refs(order: Order, store: Store, channel_id: int) -> None:
+def check_refs(order: Order, store: Store, chat_id: int) -> None:
     for n in order.refs:
         try:
-            ok = store.chat(n).channel_id == channel_id
+            ok = store.thread(n).chat_id == chat_id
         except ValueError:  # no such row
             ok = False
         if not ok:
             raise OrderError(f"Thread #{n} not found")
 
 
-def thread_summary_en(store: Store, chat_id: int, limit: int = 2000) -> str:
+def thread_summary_en(store: Store, thread_id: int, limit: int = 2000) -> str:
     """A thread's result: its last agent reply, in English."""
-    reply = next((m for m in reversed(store.messages(chat_id)) if m.role == "agent" and m.text_en), None)
+    reply = next((m for m in reversed(store.messages(thread_id)) if m.role == "agent" and m.text_en), None)
     return reply.text_en[:limit] if reply else ""
 
 
 def build_prompt(body_en: str, brief: str | None, refs: list[tuple[int, str, str]]) -> str:
-    """refs: (chat_id, agent_label, summary_en). Agents read this text, keep its wording stable."""
+    """refs: (thread_id, agent_label, summary_en). Agents read this text, keep its wording stable."""
     parts = [f"Project brief:\n{brief}"] if brief else []
     parts += [f"Context from thread #{n} ({label}):\n{summary}" for n, label, summary in refs]
     return "\n\n".join(parts + [f"Task:\n{body_en}"]) if parts else body_en

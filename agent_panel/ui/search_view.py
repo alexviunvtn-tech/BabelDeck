@@ -30,8 +30,8 @@ class _Result(QFrame):
 
 
 class SearchView(QWidget):
-    thread_requested = Signal(int)  # chat_id
-    channel_requested = Signal(int)  # channel_id
+    thread_requested = Signal(int)  # thread_id
+    project_requested = Signal(int)  # project_id
 
     def __init__(self, store: Store, theme: Theme):
         super().__init__()
@@ -71,9 +71,9 @@ class SearchView(QWidget):
         row.setCursor(Qt.PointingHandCursor)
         icon = QLabel()
         icon.setPixmap(self._theme.icon(_KIND_ICON[hit.kind]).pixmap(16, 16))
-        place = f"# {self._store.channel(hit.channel_id).name}"
-        if hit.chat_id is not None and self._store.chat_exists(hit.chat_id):
-            place += f"  ·  #{hit.chat_id} {self._store.chat(hit.chat_id).title}"
+        place = f"# {self._store.project(hit.project_id).name}"
+        if hit.thread_id is not None and self._store.thread_exists(hit.thread_id):
+            place += f"  ·  #{hit.thread_id} {self._store.thread(hit.thread_id).title}"
         place_label = QLabel(place)
         place_label.setObjectName("SearchPlace")
         snippet = QLabel(highlight(hit.snippet, query))
@@ -86,8 +86,8 @@ class SearchView(QWidget):
         lay = QHBoxLayout(row)
         lay.addWidget(icon, 0, Qt.AlignTop)
         lay.addLayout(text, 1)
-        if hit.chat_id is not None and hit.kind != "brief":
-            row.activated.connect(lambda c=hit.chat_id: self.thread_requested.emit(c))
+        if hit.thread_id is not None and hit.kind != "brief":
+            row.activated.connect(lambda c=hit.thread_id: self.thread_requested.emit(c))
         else:
-            row.activated.connect(lambda c=hit.channel_id: self.channel_requested.emit(c))
+            row.activated.connect(lambda c=hit.project_id: self.project_requested.emit(c))
         return row

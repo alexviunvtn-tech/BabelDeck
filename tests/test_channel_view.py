@@ -30,7 +30,7 @@ def env(qtbot, tmp_path):
         return make
 
     ws = Workspace(store, worker, load_theme("default"), session_factory=session_factory)
-    ch = store.add_channel("game", Path("E:/Game"))
+    ch = store.add_chat(store.add_project("game", Path("E:/Game")).id, "General")
 
     def view():
         v = ChannelView(ch.id, store, ws, load_theme("default"))
@@ -60,7 +60,7 @@ def test_header_shows_channel(env):
 
 def test_feed_renders_kinds(env):
     store, ws, ch, view, _ = env
-    chat = store.add_chat(ch.id, "t", "claude")
+    chat = store.add_thread(ch.id, "t", "claude")
     store.add_feed(ch.id, "note", text_ru="заметка")
     store.add_feed(ch.id, "order", chat.id, text_ru="@claude почини")
     store.add_feed(ch.id, "summary", chat.id, text_ru="готово", text_en="done")
@@ -75,7 +75,7 @@ def test_feed_renders_kinds(env):
 
 def test_thread_preview_shows_status_and_replies(env):
     store, ws, ch, view, _ = env
-    chat = store.add_chat(ch.id, "t", "agy")
+    chat = store.add_thread(ch.id, "t", "agy")
     store.add_task(ch.id, "почини", "agy", chat.id, "needs_review")
     store.add_feed(ch.id, "order", chat.id, text_ru="@agy почини")
     for _ in range(2):
@@ -88,7 +88,7 @@ def test_thread_preview_shows_status_and_replies(env):
 
 def test_click_preview_requests_thread(env, qtbot):
     store, ws, ch, view, _ = env
-    chat = store.add_chat(ch.id, "t", "agy")
+    chat = store.add_thread(ch.id, "t", "agy")
     store.add_feed(ch.id, "order", chat.id, text_ru="@agy почини")
     store.add_feed(ch.id, "summary", chat.id, text_ru="готово")
     v = view()
@@ -119,16 +119,16 @@ def test_missing_ref_blocked_with_hint(env):
     v.composer.edit.setPlainText("@claude смотри #999")
     v.composer.send_button.click()
     assert v.composer.hint_label.text() == "Thread #999 not found"
-    assert store.chats(ch.id) == []
+    assert store.threads(ch.id) == []
 
 
 def test_post_parses_russian_original(env, qtbot):
     store, ws, ch, view, sessions = env
-    old = store.add_chat(ch.id, "old", "agy")
+    old = store.add_thread(ch.id, "old", "agy")
     store.add_message(old.id, "agent", text_en="Wheel is in Car.cpp")
     v = view()
     v.composer.send_requested.emit("claude fix the wheel, see №12", f"@claude почини колесо, см. #{old.id}")
-    [chat] = [c for c in store.chats(ch.id) if c.id != old.id]
+    [chat] = [c for c in store.threads(ch.id) if c.id != old.id]
     assert chat.agent == "claude"
     qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
     prompt = sessions[0].sent[0]
@@ -146,7 +146,7 @@ def test_note_posted_without_agent(env):
 
 def test_completer_offers_agents_and_threads(env):
     store, ws, ch, view, _ = env
-    chat = store.add_chat(ch.id, "Fix wheel", "claude")
+    chat = store.add_thread(ch.id, "Fix wheel", "claude")
     v = view()
     assert v.composer.completion_items() == ["@claude", "@agy", f"#{chat.id} Fix wheel"]
     v.composer.edit.setPlainText("смотри #")
@@ -190,7 +190,7 @@ def test_bookmarks_bar_in_header(env, qtbot):
     store.add_bookmark(ch.id, "evil", "cmd:calc")
     v = view()
     bar = v.header.findChild(BookmarksBar, "BookmarksBar")
-    assert bar is not None and bar.channel_id == ch.id
+    assert bar is not None and bar.project_id == ch.project_id
     with qtbot.waitSignal(v.hint, timeout=1000) as sig:
         bar.findChild(QPushButton, "BookmarkButton").click()
     assert sig.args == ["Only web links and files can be bookmarked."]
@@ -219,6 +219,6 @@ def test_new_thread_pick_only_for_its_agent(env, monkeypatch):
     v._post("@agy go", "@agy иди")  # then types an order to another agent by hand
     v._new_thread()
     v._post("@claude do", "@claude сделай")
-    agy, claude = store.chats(ch.id)
+    agy, claude = store.threads(ch.id)
     assert (agy.model, agy.effort) == (None, None)
     assert (claude.model, claude.effort) == ("opus", "high")

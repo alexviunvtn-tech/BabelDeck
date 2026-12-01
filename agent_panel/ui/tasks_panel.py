@@ -1,4 +1,4 @@
-"""Tasks of a channel: todo → working → needs_review → done. Done and Return are Master's only."""
+"""Tasks of a chat: todo → working → needs_review → done. Done and Return are Master's only."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -15,15 +15,15 @@ _STATUS_ICON = {"todo": "task", "working": "thread", "needs_review": "warning", 
 
 
 class TasksPanel(QDialog):
-    thread_requested = Signal(int)  # chat_id
+    thread_requested = Signal(int)  # thread_id
 
-    def __init__(self, channel_id: int, store: Store, workspace: Workspace, theme: Theme,
+    def __init__(self, chat_id: int, store: Store, workspace: Workspace, theme: Theme,
                  parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("TasksPanel")
-        self.setWindowTitle(f"Tasks — # {store.channel(channel_id).name}")
+        self.setWindowTitle(f"Tasks — # {store.project_of_chat(chat_id).name}")
         self.setModal(False)
-        self.channel_id = channel_id
+        self.chat_id = chat_id
         self._store, self._ws, self._theme = store, workspace, theme
         self._tasks: list[Task] = []
 
@@ -82,10 +82,10 @@ class TasksPanel(QDialog):
     # ------------------------------------------------------------ table
 
     def refresh(self) -> None:
-        if not self._store.channel_exists(self.channel_id):
+        if not self._store.chat_exists(self.chat_id):
             return
         keep = self._selected()
-        self._tasks = self._store.tasks(self.channel_id, self.filter.currentData())
+        self._tasks = self._store.tasks(chat_id=self.chat_id, status=self.filter.currentData())
         self.table.setRowCount(len(self._tasks))
         for row, t in enumerate(self._tasks):
             status = QTableWidgetItem(self._theme.icon(_STATUS_ICON[t.status]), STATUS_TEXT[t.status])
@@ -113,7 +113,7 @@ class TasksPanel(QDialog):
         t = self._selected()
         status = t.status if t else None
         self.assign_button.setEnabled(status == "todo")
-        self.open_button.setEnabled(t is not None and t.chat_id is not None)
+        self.open_button.setEnabled(t is not None and t.thread_id is not None)
         self.done_button.setEnabled(status == "needs_review")
         self.return_button.setEnabled(status == "needs_review")
         self.delete_button.setEnabled(t is not None)
@@ -138,20 +138,20 @@ class TasksPanel(QDialog):
     def _add(self) -> None:
         title = self.ask_title()
         if title:
-            self._store.add_task(self.channel_id, title)
-            self._ws.activity_changed.emit()  # this panel and the channel header both refresh
+            self._store.add_task(self.chat_id, title)
+            self._ws.activity_changed.emit()  # this panel and the chat header both refresh
 
     def _assign(self) -> None:
         t = self._selected()
         agent = self.ask_agent() if t else None
         if agent:
-            chat_id = self._ws.assign(t.id, agent)
+            thread_id = self._ws.assign(t.id, agent)
             self.refresh()
-            self.thread_requested.emit(chat_id)
+            self.thread_requested.emit(thread_id)
 
     def _open(self, row: int) -> None:
-        if 0 <= row < len(self._tasks) and self._tasks[row].chat_id is not None:
-            self.thread_requested.emit(self._tasks[row].chat_id)
+        if 0 <= row < len(self._tasks) and self._tasks[row].thread_id is not None:
+            self.thread_requested.emit(self._tasks[row].thread_id)
 
     def _done(self) -> None:
         t = self._selected()

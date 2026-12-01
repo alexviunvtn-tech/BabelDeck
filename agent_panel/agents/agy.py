@@ -23,8 +23,8 @@ def find_agy() -> str:
 class AgyStream:
     """Turns agy NDJSON lines into panel events. Stateful: text comes in deltas, tokens are summed per turn."""
 
-    def __init__(self, chat_id: int):
-        self.chat_id = chat_id
+    def __init__(self, thread_id: int):
+        self.thread_id = thread_id
         self.turn_finished = False  # True right after a `result` line was fed
         self._text: list[str] = []
         self._tokens_in = 0
@@ -41,7 +41,7 @@ class AgyStream:
         kind = ev.get("event")
         if kind == "init":
             cid = ev.get("conversation_id")
-            return [SessionStarted(self.chat_id, cid)] if isinstance(cid, str) and cid else []
+            return [SessionStarted(self.thread_id, cid)] if isinstance(cid, str) and cid else []
         if kind == "step_update" and isinstance(ev.get("step_update"), dict):
             return self._step(ev["step_update"])
         if kind == "result" and isinstance(ev.get("result"), dict):
@@ -59,25 +59,25 @@ class AgyStream:
                 return self._flush_text()
         elif su.get("step_type") == "tool" and su.get("state") == "ACTIVE":
             info = su.get("tool_info") or {}
-            return [ToolUse(self.chat_id, su.get("tool_name") or info.get("name") or "tool",
+            return [ToolUse(self.thread_id, su.get("tool_name") or info.get("name") or "tool",
                             tool_summary(info.get("parameters") or {}))]
         return []
 
     def _flush_text(self) -> list:
         text, self._text = "".join(self._text).strip(), []
-        return [AgentText(self.chat_id, text)] if text else []
+        return [AgentText(self.thread_id, text)] if text else []
 
     def _result(self, r: dict) -> list:
         out = self._flush_text()
         for d in r.get("denied_actions") or []:
-            out.append(Notice(self.chat_id, f"agy denied \"{d.get('action')}\" ({d.get('display_name')}): headless "
+            out.append(Notice(self.thread_id, f"agy denied \"{d.get('action')}\" ({d.get('display_name')}): headless "
                                             f"mode only allows actions listed in permissions.allow of agy settings."))
         if r.get("status") == "ERROR":
             if r.get("finished_reason") == "interrupted":
-                out.append(Notice(self.chat_id, "Stopped."))
+                out.append(Notice(self.thread_id, "Stopped."))
             else:
-                out.append(AgentFailed(self.chat_id, r.get("error") or "agy turn failed"))
-        out.append(TurnDone(self.chat_id, self._tokens_in or None, self._tokens_out or None, None))
+                out.append(AgentFailed(self.thread_id, r.get("error") or "agy turn failed"))
+        out.append(TurnDone(self.thread_id, self._tokens_in or None, self._tokens_out or None, None))
         self._tokens_in = self._tokens_out = 0
         self.turn_finished = True
         return out
@@ -86,9 +86,9 @@ class AgyStream:
 class AgySession(AgentSession):
     """One long-lived agy process per chat (startup is ~35 s, a turn on a live process ~4 s)."""
 
-    def __init__(self, chat_id: int, cwd: Path, session_id: str | None, command: list[str] | None = None,
+    def __init__(self, thread_id: int, cwd: Path, session_id: str | None, command: list[str] | None = None,
                  choice: Choice = Choice()):
-        super().__init__(chat_id, cwd, session_id, choice)
+        super().__init__(thread_id, cwd, session_id, choice)
         self._restart = False  # the choice changed: the live process goes after its turn
         self._command = command or [find_agy()]
         self._lock = threading.Lock()
@@ -115,7 +115,7 @@ class AgySession(AgentSession):
             self._restart = True
             if not self._in_turn and not self._stopping:  # a stopped process is replaced on its exit path
                 self._drop_proc()
-        self.event.emit(Notice(self.chat_id, RESTART_NOTICE))
+        self.event.emit(Notice(self.thread_id, RESTART_NOTICE))
 
     def answer_permission(self, request_id: str, decision: Decision) -> None:
         pass  # agy headless mode has no interactive permissions: rules only
@@ -155,7 +155,7 @@ class AgySession(AgentSession):
         except OSError as e:  # binary missing, or the process died before we wrote
             self._proc = None
             self._after_turn()  # state first, so `busy` is already right when the failure arrives
-            self.event.emit(AgentFailed(self.chat_id, f"Cannot run agy: {e}"))
+            self.event.emit(AgentFailed(self.thread_id, f"Cannot run agy: {e}"))
 
     def _drop_proc(self) -> None:
         """Ends the live process; its reader sees it is no longer ours and stays quiet. No wait: we hold the lock."""
@@ -180,7 +180,7 @@ class AgySession(AgentSession):
         stderr: collections.deque[str] = collections.deque(maxlen=20)
         threading.Thread(target=lambda: stderr.extend(proc.stderr), daemon=True).start()
         threading.Thread(target=self._read, args=(proc, stderr), daemon=True,
-                         name=f"agy-chat-{self.chat_id}").start()
+                         name=f"agy-thread-{self.thread_id}").start()
 
     def _after_turn(self) -> None:
         self._in_turn = False
@@ -195,7 +195,7 @@ class AgySession(AgentSession):
             self._busy = False
 
     def _read(self, proc: subprocess.Popen, stderr: collections.deque) -> None:
-        stream = AgyStream(self.chat_id)
+        stream = AgyStream(self.thread_id)
         for line in proc.stdout:
             choice = self.turn_choice  # before _after_turn below may start the next turn
             events = stream.feed(line)
@@ -205,7 +205,7 @@ class AgySession(AgentSession):
                         self._after_turn()
             for e in events:
                 if isinstance(e, AgentText):
-                    e = AgentText(e.chat_id, e.text_en, choice)
+                    e = AgentText(e.thread_id, e.text_en, choice)
                 if isinstance(e, SessionStarted):
                     self.session_id = e.session_id
                 self.event.emit(e)
@@ -217,10 +217,10 @@ class AgySession(AgentSession):
             event = None
             if self._in_turn:
                 if self._stopping:
-                    event = Notice(self.chat_id, "Stopped.")
+                    event = Notice(self.thread_id, "Stopped.")
                 else:
                     tail = " ".join(l.strip() for l in stderr if l.strip())[-300:]
-                    event = AgentFailed(self.chat_id, f"agy exited with code {code}. {tail}".strip())
+                    event = AgentFailed(self.thread_id, f"agy exited with code {code}. {tail}".strip())
             self._after_turn()  # starts a queued turn on a new process, or clears `busy`
             if event is not None:
                 self.event.emit(event)

@@ -1,4 +1,4 @@
-"""Main window in three columns: sidebar | channel (or Activity, Search) | up to two thread panes side by side."""
+"""Main window in three columns: sidebar | chat feed (or Activity, Search) | up to two thread panes side by side."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget,
@@ -31,10 +31,10 @@ class MainWindow(QMainWindow):
         self.theme = theme
         self.workspace = workspace
         self._themes_dir = themes_dir
-        self._channel_views: dict[int, ChannelView] = {}
+        self._feed_views: dict[int, ChannelView] = {}  # thread_id -> its feed
         self._panes: list[ThreadPane] = []  # oldest first
         self._split_next = False
-        self._dialogs: dict[tuple[str, int], QWidget] = {}  # (kind, channel_id) -> open non-modal dialog
+        self._dialogs: dict[tuple[str, int], QWidget] = {}  # ('brief', project_id) | ('tasks', thread_id) -> dialog
 
         self.sidebar = Sidebar(theme)
         self.center = QStackedWidget()
@@ -47,7 +47,7 @@ class MainWindow(QMainWindow):
         self.center.addWidget(self.activity_view)
         self.search_view = SearchView(store, theme)
         self.search_view.thread_requested.connect(self.open_thread)
-        self.search_view.channel_requested.connect(self.sidebar.select_channel)
+        self.search_view.project_requested.connect(self.sidebar.select_project)
         self.center.addWidget(self.search_view)
         self.thread_area = QSplitter()
         self.thread_area.setObjectName("ThreadArea")
@@ -63,26 +63,26 @@ class MainWindow(QMainWindow):
         self.resize(1400, 820)
 
         file_menu = self.menuBar().addMenu("File")
-        new_channel = QAction("New channel", self)
-        new_channel.triggered.connect(self.new_channel)
+        new_project = QAction("New channel", self)
+        new_project.triggered.connect(self.new_project)
         settings = QAction("Settings", self)
         settings.triggered.connect(self.open_settings)
-        file_menu.addAction(new_channel)
+        file_menu.addAction(new_project)
         file_menu.addAction(settings)
         QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.reload_theme)
 
-        self.sidebar.new_channel_requested.connect(self.new_channel)
-        self.sidebar.channel_selected.connect(self.show_channel)
+        self.sidebar.new_project_requested.connect(self.new_project)
+        self.sidebar.project_selected.connect(self.show_project)
         self.sidebar.activity_selected.connect(lambda: self.center.setCurrentWidget(self.activity_view))
         workspace.activity_changed.connect(self._update_activity_count)
         self.sidebar.search_submitted.connect(self.search)
-        self.sidebar.channel_action.connect(self.channel_action)
+        self.sidebar.project_action.connect(self.project_action)
         workspace.thread_opened.connect(self.open_thread)
         workspace.thread_status.connect(self.sidebar.set_thread_status)
         self.sidebar.reload(store)
         self.show_warnings(theme.warnings)
 
-    # ------------------------------------------------------------ channels
+    # ------------------------------------------------------------ projects and chats
 
     def search(self, query: str) -> None:
         self.search_view.run(query)
@@ -91,30 +91,38 @@ class MainWindow(QMainWindow):
     def _update_activity_count(self) -> None:
         self.sidebar.set_activity_count(self.activity_view.count())
 
-    def show_channel(self, channel_id: int) -> None:
-        if channel_id not in self._channel_views:
-            view = ChannelView(channel_id, self.store, self.workspace, self.theme)
+    def show_project(self, project_id: int) -> None:
+        """Opens the project's first chat."""
+        chats = self.store.chats(project_id)
+        if chats:
+            self.show_chat(chats[0].id)
+        else:
+            self.center.setCurrentWidget(self.empty_hint)
+
+    def show_chat(self, chat_id: int) -> None:
+        if chat_id not in self._feed_views:
+            view = ChannelView(chat_id, self.store, self.workspace, self.theme)
             view.thread_requested.connect(self.open_thread)
             view.brief_requested.connect(self.open_brief)
             view.tasks_requested.connect(self.open_tasks)
             view.hint.connect(lambda text: self.show_warnings([text]))
-            self._channel_views[channel_id] = view
+            self._feed_views[chat_id] = view
             self.center.addWidget(view)
-        self.center.setCurrentWidget(self._channel_views[channel_id])
+        self.center.setCurrentWidget(self._feed_views[chat_id])
 
-    def channel_view(self, channel_id: int) -> ChannelView | None:
-        return self._channel_views.get(channel_id)
+    def feed_view(self, chat_id: int) -> ChannelView | None:
+        return self._feed_views.get(chat_id)
 
-    def open_brief(self, channel_id: int) -> None:
-        self._open_dialog(("brief", channel_id),
-                          lambda: BriefEditor(channel_id, self.store, self.workspace, self.theme, self))
+    def open_brief(self, project_id: int) -> None:
+        self._open_dialog(("brief", project_id),
+                          lambda: BriefEditor(project_id, self.store, self.workspace, self.theme, self))
 
-    def open_tasks(self, channel_id: int) -> None:
+    def open_tasks(self, chat_id: int) -> None:
         def make():
-            panel = TasksPanel(channel_id, self.store, self.workspace, self.theme, self)
+            panel = TasksPanel(chat_id, self.store, self.workspace, self.theme, self)
             panel.thread_requested.connect(self.open_thread)
             return panel
-        self._open_dialog(("tasks", channel_id), make)
+        self._open_dialog(("tasks", chat_id), make)
 
     def _open_dialog(self, key: tuple[str, int], make) -> None:
         dialog = self._dialogs.get(key)
@@ -126,29 +134,30 @@ class MainWindow(QMainWindow):
         dialog.raise_()
         dialog.activateWindow()
 
-    def new_channel(self) -> None:
+    def new_project(self) -> None:
         dialog = NewChannelDialog(self.theme, self)
         if dialog.exec():
-            channel = self.store.add_channel(*dialog.values())
+            project = self.store.add_project(*dialog.values())
+            self.store.add_chat(project.id, "General")
             self.sidebar.reload(self.store)
-            self.sidebar.select_channel(channel.id)
+            self.sidebar.select_project(project.id)
 
     # ------------------------------------------------------------ thread panes
 
     def pane_ids(self) -> list[int]:
-        return [p.chat_id for p in self._panes]
+        return [p.thread_id for p in self._panes]
 
-    def pane(self, chat_id: int) -> ThreadPane | None:
-        return next((p for p in self._panes if p.chat_id == chat_id), None)
+    def pane(self, thread_id: int) -> ThreadPane | None:
+        return next((p for p in self._panes if p.thread_id == thread_id), None)
 
-    def open_thread(self, chat_id: int, split: bool = False) -> None:
+    def open_thread(self, thread_id: int, split: bool = False) -> None:
         """Without split the newest pane is replaced; with split a second pane opens (a third replaces the oldest)."""
-        if self.pane(chat_id) is None:
+        if self.pane(thread_id) is None:
             split = split or self._split_next
             self._split_next = False
             if self._panes and (not split or len(self._panes) >= MAX_PANES):
                 self._remove(self._panes[0] if split else self._panes[-1])
-            pane = ThreadPane(self.workspace.controller(chat_id), self.store, self.workspace, self.theme)
+            pane = ThreadPane(self.workspace.controller(thread_id), self.store, self.workspace, self.theme)
             pane.split_requested.connect(self._arm_split)
             pane.close_requested.connect(self.close_pane)
             pane.thread_action.connect(self.thread_action)
@@ -157,12 +166,12 @@ class MainWindow(QMainWindow):
             self.thread_area.show()
         self._activate()
 
-    def close_pane(self, chat_id: int) -> None:
-        pane = self.pane(chat_id)
+    def close_pane(self, thread_id: int) -> None:
+        pane = self.pane(thread_id)
         if pane is not None:
             self._remove(pane)
 
-    def _arm_split(self, _chat_id: int) -> None:
+    def _arm_split(self, _thread_id: int) -> None:
         self._split_next = True
 
     def _remove(self, pane: ThreadPane) -> None:
@@ -184,57 +193,63 @@ class MainWindow(QMainWindow):
         text, ok = QInputDialog.getText(self, title, label, text=value)
         return text.strip() if ok and text.strip() else None
 
-    def channel_action(self, channel_id: int, action: str) -> None:
-        ch = self.store.channel(channel_id)
+    def project_action(self, project_id: int, action: str) -> None:
+        project = self.store.project(project_id)
         if action == "rename":
-            name = self.ask_text("Rename channel", "Name:", ch.name)
+            name = self.ask_text("Rename channel", "Name:", project.name)
             if name:
-                self.store.rename_channel(channel_id, name)
+                self.store.rename_project(project_id, name)
         elif action == "archive":
-            self._put_away_channel(channel_id)
-            self.store.set_channel_archived(channel_id, True)
+            self._put_away_project(project_id)
+            self.store.set_project_archived(project_id, True)
         elif action == "unarchive":
-            self.store.set_channel_archived(channel_id, False)
+            self.store.set_project_archived(project_id, False)
         elif action == "delete":
-            if not confirm_delete(self, f"channel # {ch.name}"):
+            if not confirm_delete(self, f"channel # {project.name}"):
                 return
-            self._put_away_channel(channel_id)
-            self.workspace.delete_channel(channel_id)  # sessions close first, then the data goes
+            self._put_away_project(project_id)
+            self.workspace.delete_project(project_id)  # sessions close first, then the data goes
         self.sidebar.reload(self.store)
         self.workspace.activity_changed.emit()
 
-    def _put_away_channel(self, channel_id: int) -> None:
-        """Closes the channel's panes, threads, view and dialogs (archive and delete)."""
-        for chat in self.store.chats(channel_id, include_archived=True):
-            self.close_pane(chat.id)
-            self.workspace.close_thread(chat.id)
-            self.sidebar.forget_thread(chat.id)
-        for key in [k for k in self._dialogs if k[1] == channel_id]:
-            self._dialogs.pop(key).close()
-        view = self._channel_views.pop(channel_id, None)
+    def _put_away_project(self, project_id: int) -> None:
+        """Closes the project's panes, threads, feeds and dialogs (archive and delete)."""
+        for chat in self.store.chats(project_id, include_archived=True):
+            self._put_away_chat(chat.id)
+        if ("brief", project_id) in self._dialogs:
+            self._dialogs.pop(("brief", project_id)).close()
+
+    def _put_away_chat(self, chat_id: int) -> None:
+        for thread in self.store.threads(chat_id, include_archived=True):
+            self.close_pane(thread.id)
+            self.workspace.close_thread(thread.id)
+            self.sidebar.forget_thread(thread.id)
+        if ("tasks", chat_id) in self._dialogs:
+            self._dialogs.pop(("tasks", chat_id)).close()
+        view = self._feed_views.pop(chat_id, None)
         if view is not None:
             if self.center.currentWidget() is view:
                 self.center.setCurrentWidget(self.empty_hint)
             self.center.removeWidget(view)
             view.deleteLater()
 
-    def thread_action(self, chat_id: int, action: str) -> None:
-        chat = self.store.chat(chat_id)
+    def thread_action(self, thread_id: int, action: str) -> None:
+        thread = self.store.thread(thread_id)
         if action == "rename":
-            title = self.ask_text("Rename thread", "Title:", chat.title)
+            title = self.ask_text("Rename thread", "Title:", thread.title)
             if title:
-                self.store.rename_chat(chat_id, title)
+                self.store.rename_thread(thread_id, title)
         elif action == "archive":
-            self.close_pane(chat_id)
-            self.workspace.close_thread(chat_id)
-            self.sidebar.forget_thread(chat_id)
-            self.store.set_chat_archived(chat_id, True)
+            self.close_pane(thread_id)
+            self.workspace.close_thread(thread_id)
+            self.sidebar.forget_thread(thread_id)
+            self.store.set_thread_archived(thread_id, True)
         elif action == "delete":
-            if not confirm_delete(self, f"thread #{chat_id} {chat.title}"):
+            if not confirm_delete(self, f"thread #{thread_id} {thread.title}"):
                 return
-            self.close_pane(chat_id)
-            self.sidebar.forget_thread(chat_id)
-            self.workspace.delete_thread(chat_id)  # its session closes before the data goes
+            self.close_pane(thread_id)
+            self.sidebar.forget_thread(thread_id)
+            self.workspace.delete_thread(thread_id)  # its session closes before the data goes
         self.workspace.activity_changed.emit()
 
     # ------------------------------------------------------------ notifications
@@ -244,13 +259,13 @@ class MainWindow(QMainWindow):
         self.workspace.notify.connect(notifier.show)
         notifier.open_requested.connect(self.reveal_thread)
 
-    def is_thread_visible(self, chat_id: int) -> bool:
-        return self.isActiveWindow() and self.pane(chat_id) is not None
+    def is_thread_visible(self, thread_id: int) -> bool:
+        return self.isActiveWindow() and self.pane(thread_id) is not None
 
-    def reveal_thread(self, chat_id: int) -> None:
-        if not self.store.chat_exists(chat_id):
+    def reveal_thread(self, thread_id: int) -> None:
+        if not self.store.thread_exists(thread_id):
             return
-        self.open_thread(chat_id)
+        self.open_thread(thread_id)
         if self.isMinimized():
             self.showNormal()
         self.raise_()

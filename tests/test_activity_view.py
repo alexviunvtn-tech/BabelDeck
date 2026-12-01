@@ -17,10 +17,10 @@ def env(qtbot, tmp_path, monkeypatch):
     worker = TranslationWorker(FakeTranslator())
     worker.start()
     ws = Workspace(store, worker, load_theme("default"))
-    a = store.add_channel("game", Path("."))
-    b = store.add_channel("tools", Path("."))
-    ta = store.add_chat(a.id, "колесо", "claude")
-    tb = store.add_chat(b.id, "скрипт", "agy")
+    a = store.add_chat(store.add_project("game", Path(".")).id, 'General')
+    b = store.add_chat(store.add_project("tools", Path(".")).id, 'General')
+    ta = store.add_thread(a.id, "колесо", "claude")
+    tb = store.add_thread(b.id, "скрипт", "agy")
     items = []
     monkeypatch.setattr(ws, "activity", lambda: list(items))
     view = ActivityView(store, ws, load_theme("default"))
@@ -43,8 +43,8 @@ def test_empty_state(env):
 
 def test_rows_grouped(env):
     view, ws, items, (a, b), (ta, tb) = env
-    items += [ActivityItem("review", a.id, ta.id, "почини колесо", "2026-11-30 10:00:00"),
-              ActivityItem("permission", b.id, tb.id, "скрипт", "2026-11-30 10:05:00")]
+    items += [ActivityItem("review", a.project_id, ta.id, "почини колесо", "2026-11-30 10:00:00"),
+              ActivityItem("permission", b.project_id, tb.id, "скрипт", "2026-11-30 10:05:00")]
     ws.activity_changed.emit()
     groups = [l.text() for l in view.findChildren(QLabel, "ActivityGroup")]
     assert groups == ["Needs permission", "Needs review"]
@@ -56,7 +56,7 @@ def test_rows_grouped(env):
 
 def test_click_requests_thread(env, qtbot):
     view, ws, items, (a, b), (ta, tb) = env
-    items.append(ActivityItem("review", a.id, ta.id, "x", "2026-11-30 10:00:00"))
+    items.append(ActivityItem("review", a.project_id, ta.id, "x", "2026-11-30 10:00:00"))
     ws.activity_changed.emit()
     with qtbot.waitSignal(view.thread_requested, timeout=1000) as sig:
         rows(view)[0].click()
@@ -65,7 +65,7 @@ def test_click_requests_thread(env, qtbot):
 
 def test_updates_on_activity_changed(env):
     view, ws, items, (a, b), (ta, tb) = env
-    items.append(ActivityItem("review", a.id, ta.id, "x", "2026-11-30 10:00:00"))
+    items.append(ActivityItem("review", a.project_id, ta.id, "x", "2026-11-30 10:00:00"))
     ws.activity_changed.emit()
     assert len(rows(view)) == 1 and view.count() == 1
     items.clear()

@@ -12,8 +12,8 @@ from agent_panel.ui.theme import load_theme
 @pytest.fixture
 def env(qtbot, tmp_path):
     store = Store(tmp_path / "p.db")
-    ch = store.add_channel("game", Path("."))
-    chat = store.add_chat(ch.id, "колесо", "claude")
+    ch = store.add_chat(store.add_project("game", Path(".")).id, 'General')
+    chat = store.add_thread(ch.id, "колесо", "claude")
     view = SearchView(store, load_theme("default"))
     qtbot.addWidget(view)
     return view, store, ch, chat
@@ -43,16 +43,16 @@ def test_click_message_opens_thread(env, qtbot):
     assert sig.args == [chat.id]
 
 
-def test_click_brief_opens_channel(env, qtbot):
+def test_click_brief_opens_project(env, qtbot):
     view, store, ch, chat = env
-    store.set_brief(ch.id, "Цели: гонки")
+    store.set_project_brief(ch.project_id, "Цели: гонки")
     store.add_feed(ch.id, "note", text_ru="заметка про гонки")
     view.run("гонки")
     assert len(results(view)) == 2
     for r in results(view):
-        with qtbot.waitSignal(view.channel_requested, timeout=1000) as sig:
+        with qtbot.waitSignal(view.project_requested, timeout=1000) as sig:
             qtbot.mouseClick(r, Qt.LeftButton)
-        assert sig.args == [ch.id]
+        assert sig.args == [ch.project_id]
 
 
 def test_no_results_message(env):

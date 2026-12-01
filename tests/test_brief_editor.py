@@ -18,8 +18,8 @@ def env(qtbot, tmp_path):
     worker = TranslationWorker(FakeTranslator())
     worker.start()
     ws = Workspace(store, worker, load_theme("default"))
-    ch = store.add_channel("game", Path("."))
-    store.set_brief(ch.id, "Цели")
+    ch = store.add_project("game", Path("."))
+    store.set_project_brief(ch.id, "Цели")
     ed = BriefEditor(ch.id, store, ws, load_theme("default"))
     qtbot.addWidget(ed)
     yield ed, store, ws, ch
@@ -39,9 +39,9 @@ def test_save_calls_workspace(env, qtbot):
     ed, store, ws, ch = env
     ed.findChild(QPlainTextEdit, "BriefText").setPlainText("Новые цели")
     ed.save_button.click()
-    assert store.channel(ch.id).brief_ru == "Новые цели"
+    assert store.project(ch.id).brief_ru == "Новые цели"
     qtbot.waitUntil(lambda: ed.findChild(QLabel, "BriefStatus").text() == "Translated", timeout=3000)
-    assert store.channel(ch.id).brief_en == "[en]Новые цели"
+    assert store.project(ch.id).brief_en == "[en]Новые цели"
     assert ed.result() == 0  # Save does not close the editor: it shows the translation state
 
 

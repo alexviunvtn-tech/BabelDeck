@@ -22,7 +22,7 @@ def local_time(utc: str) -> str:
 
 
 class ActivityView(QWidget):
-    thread_requested = Signal(int)  # chat_id
+    thread_requested = Signal(int)  # thread_id
 
     def __init__(self, store: Store, workspace: Workspace, theme: Theme):
         super().__init__()
@@ -68,10 +68,10 @@ class ActivityView(QWidget):
                 self._list.insertWidget(self._list.count() - 1, self._row(item))
 
     def _row(self, item) -> QPushButton:
-        channel = self._store.channel(item.channel_id).name
-        row = QPushButton(f"# {channel}  ·  #{item.chat_id} {item.title}  ·  {local_time(item.since)}")
+        project = self._store.project(item.project_id).name
+        row = QPushButton(f"# {project}  ·  #{item.thread_id} {item.title}  ·  {local_time(item.since)}")
         row.setObjectName("ActivityRow")
         row.setProperty("kind", item.kind)
         row.setIcon(self._theme.icon("warning" if item.kind == "permission" else "task"))
-        row.clicked.connect(lambda _=False, c=item.chat_id: self.thread_requested.emit(c))
+        row.clicked.connect(lambda _=False, c=item.thread_id: self.thread_requested.emit(c))
         return row

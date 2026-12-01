@@ -13,7 +13,7 @@ def make(qtbot, tmp_path, monkeypatch):
     visible = set()
 
     def make():
-        n = Notifier(load_theme("default"), store, lambda chat_id: chat_id in visible)
+        n = Notifier(load_theme("default"), store, lambda thread_id: thread_id in visible)
         shown = []
         n.tray.showMessage = lambda title, body, *rest: shown.append((title, body))
         return n, shown

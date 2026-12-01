@@ -1,4 +1,4 @@
-"""A channel (project): header with Brief, Tasks, bookmarks; the feed of orders, notes and results; the composer.
+"""A chat: header with Brief, Tasks, project bookmarks; the feed of orders, notes and results; the composer.
 '@claude …' / '@agy …' as the first word opens a thread; any other message is a note for Master."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
@@ -50,23 +50,24 @@ class ChannelHeader(QFrame):
 
 
 class ChannelView(QWidget):
-    thread_requested = Signal(int)  # chat_id
-    brief_requested = Signal(int)  # channel_id
-    tasks_requested = Signal(int)  # channel_id
+    thread_requested = Signal(int)  # thread_id
+    brief_requested = Signal(int)  # project_id
+    tasks_requested = Signal(int)  # chat_id
     hint = Signal(str)  # a short message for the status bar
 
-    def __init__(self, channel_id: int, store: Store, workspace: Workspace, theme: Theme):
+    def __init__(self, chat_id: int, store: Store, workspace: Workspace, theme: Theme):
         super().__init__()
         self.setObjectName("ChannelView")
-        self.channel_id = channel_id
+        self.chat_id = chat_id
+        self.project_id = store.chat(chat_id).project_id
         self._store, self._ws, self._theme = store, workspace, theme
         self._next_choice = None  # model and effort picked in New thread, for the order it puts in the composer
 
         self.header = ChannelHeader(theme)
-        self.header.brief_button.clicked.connect(lambda: self.brief_requested.emit(channel_id))
-        self.header.tasks_button.clicked.connect(lambda: self.tasks_requested.emit(channel_id))
+        self.header.brief_button.clicked.connect(lambda: self.brief_requested.emit(self.project_id))
+        self.header.tasks_button.clicked.connect(lambda: self.tasks_requested.emit(chat_id))
         self.header.new_thread_button.clicked.connect(self._new_thread)
-        self.bookmarks = BookmarksBar(channel_id, store, theme)
+        self.bookmarks = BookmarksBar(self.project_id, store, theme)
         self.bookmarks.hint.connect(self.hint)
         self.header.bookmarks_slot.addWidget(self.bookmarks)
 
@@ -95,18 +96,18 @@ class ChannelView(QWidget):
     # ------------------------------------------------------------ public
 
     def refresh(self) -> None:
-        if not self._store.channel_exists(self.channel_id):
+        if not self._store.chat_exists(self.chat_id):
             return  # deleted; the window drops this view
-        ch = self._store.channel(self.channel_id)
+        ch = self._store.project(self.project_id)
         self.header.title.setText(f"# {ch.name}")
         self.header.title.setToolTip(str(ch.path))
-        open_tasks = [t for t in self._store.tasks(self.channel_id) if t.status != "done"]
+        open_tasks = [t for t in self._store.tasks(chat_id=self.chat_id) if t.status != "done"]
         self.header.tasks_button.setText(f"Tasks ({len(open_tasks)})")
         while self._feed.count() > 1:  # keep the stretch at the end
             old = self._feed.takeAt(0).widget()
             old.setParent(None)  # gone at once, deleted when Qt is ready
             old.deleteLater()
-        for item in self._store.feed(self.channel_id):
+        for item in self._store.feed(self.chat_id):
             self._feed.insertWidget(self._feed.count() - 1, self._item(item))
         self._scroll.verticalScrollBar().setValue(self._scroll.verticalScrollBar().maximum())
 
@@ -115,14 +116,14 @@ class ChannelView(QWidget):
 
     def validate(self, text_ru: str) -> str | None:
         try:
-            check_refs(parse_order(text_ru), self._store, self.channel_id)
+            check_refs(parse_order(text_ru), self._store, self.chat_id)
         except OrderError as e:
             return str(e)
         return None
 
     def completions(self) -> list[str]:
         agents = [f"@{a}" for a in dict.fromkeys(AGENT_ALIASES.values())]
-        return agents + [f"#{c.id} {c.title}" for c in self._store.chats(self.channel_id)]
+        return agents + [f"#{t.id} {t.title}" for t in self._store.threads(self.chat_id)]
 
     # ------------------------------------------------------------ feed items
 
@@ -131,27 +132,27 @@ class ChannelView(QWidget):
         frame.setObjectName(_FEED_NAMES[item.kind])
         lay = QVBoxLayout(frame)
         lay.addWidget(_text("FeedText", item.text_ru if item.text_ru is not None else item.text_en or ""))
-        if item.chat_id is not None and self._store.chat_exists(item.chat_id):
+        if item.thread_id is not None and self._store.thread_exists(item.thread_id):
             if item.kind == "order":
-                lay.addWidget(self._preview(item.chat_id))
+                lay.addWidget(self._preview(item.thread_id))
             elif item.kind == "summary":
-                link = QPushButton(f"Open thread #{item.chat_id}")
+                link = QPushButton(f"Open thread #{item.thread_id}")
                 link.setObjectName("OpenThreadButton")
-                link.clicked.connect(lambda _=False, c=item.chat_id: self.thread_requested.emit(c))
+                link.clicked.connect(lambda _=False, c=item.thread_id: self.thread_requested.emit(c))
                 lay.addWidget(link, 0, Qt.AlignLeft)
         return frame
 
-    def _preview(self, chat_id: int) -> QPushButton:
-        chat = self._store.chat(chat_id)
-        task = self._store.task_for_chat(chat_id)
+    def _preview(self, thread_id: int) -> QPushButton:
+        thread = self._store.thread(thread_id)
+        task = self._store.task_for_thread(thread_id)
         status = task.status if task else "working"
-        n = self._store.reply_count(chat_id)
-        button = QPushButton(f"#{chat_id} {chat.title}  ·  {_STATUS_TEXT[status]}  ·  "
+        n = self._store.reply_count(thread_id)
+        button = QPushButton(f"#{thread_id} {thread.title}  ·  {_STATUS_TEXT[status]}  ·  "
                              f"{n} {'reply' if n == 1 else 'replies'}")
         button.setObjectName("ThreadPreview")
         button.setProperty("status", status)
-        button.setIcon(self._theme.icon(chat.agent))
-        button.clicked.connect(lambda: self.thread_requested.emit(chat_id))
+        button.setIcon(self._theme.icon(thread.agent))
+        button.clicked.connect(lambda: self.thread_requested.emit(thread_id))
         return button
 
     # ------------------------------------------------------------ sending
@@ -169,7 +170,7 @@ class ChannelView(QWidget):
         pick, self._next_choice = self._next_choice, None
         # only for the order the dialog wrote; anything else (None) takes the Settings defaults
         choice = pick[1] if pick and parse_order(text_ru).agent == pick[0] else None
-        self._ws.post(self.channel_id, text_en, text_ru, choice)
+        self._ws.post(self.chat_id, text_en, text_ru, choice)
         self.refresh()
 
     def _new_thread(self) -> None:

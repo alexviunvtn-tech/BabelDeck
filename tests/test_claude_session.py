@@ -37,7 +37,7 @@ def events_of(name):
 
 def test_init_emits_session_started_first():
     evs = events_of("simple_reply")
-    assert isinstance(evs[0], SessionStarted) and evs[0].session_id and evs[0].chat_id == 7
+    assert isinstance(evs[0], SessionStarted) and evs[0].session_id and evs[0].thread_id == 7
 
 
 def test_result_has_tokens():
@@ -217,7 +217,7 @@ def test_cli_missing_emits_failed(qtbot):
     try:
         with qtbot.waitSignal(s.event, timeout=15000, check_params_cb=lambda e: isinstance(e, AgentFailed)) as sig:
             s.send("hi")
-        assert sig.args[0].chat_id == 7
+        assert sig.args[0].thread_id == 7
         qtbot.waitUntil(lambda: not s.busy, timeout=5000)
     finally:
         s.close()

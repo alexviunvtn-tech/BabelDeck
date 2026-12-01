@@ -9,8 +9,8 @@ from agent_panel.agents.events import AgentText, SessionStarted, TurnDone
 class FakeSession(AgentSession):
     """Runs a script of events per turn in a thread. 'WAIT' in a script blocks until answer_permission/stop."""
 
-    def __init__(self, chat_id, cwd, session_id, script, delay=0.0):
-        super().__init__(chat_id, cwd, session_id)
+    def __init__(self, thread_id, cwd, session_id, script, delay=0.0):
+        super().__init__(thread_id, cwd, session_id)
         self.script, self.delay = script, delay
         self.sent, self.answers, self.stopped, self.closed = [], [], False, False
         self._release = threading.Event()
@@ -40,7 +40,7 @@ class FakeSession(AgentSession):
                     self._release.wait(5)
                     self._release.clear()
                     continue
-                e = make(self.chat_id, text)
+                e = make(self.thread_id, text)
                 if isinstance(e, TurnDone):
                     with self._lock:
                         self._busy = bool(self._queue)

@@ -1,4 +1,4 @@
-"""Channel bookmarks: project folders, files and web links in the channel header."""
+"""Project bookmarks: project folders, files and web links in the chat header."""
 import re
 
 from PySide6.QtCore import QUrl, Signal
@@ -84,10 +84,10 @@ class BookmarkDialog(QDialog):
 class BookmarksBar(QWidget):
     hint = Signal(str)
 
-    def __init__(self, channel_id: int, store: Store, theme: Theme):
+    def __init__(self, project_id: int, store: Store, theme: Theme):
         super().__init__()
         self.setObjectName("BookmarksBar")
-        self.channel_id = channel_id
+        self.project_id = project_id
         self._store, self._theme = store, theme
         self._row = QHBoxLayout(self)
         self._row.setContentsMargins(0, 0, 0, 0)
@@ -103,7 +103,7 @@ class BookmarksBar(QWidget):
             if w is not None and w is not self.add_button:
                 w.setParent(None)  # gone from the bar at once, deleted when Qt is ready
                 w.deleteLater()
-        for b in self._store.bookmarks(self.channel_id):
+        for b in self._store.bookmarks(self.project_id):
             button = QPushButton(b.title)
             button.setObjectName("BookmarkButton")
             button.setIcon(self._theme.icon("bookmark"))
@@ -133,7 +133,7 @@ class BookmarksBar(QWidget):
         if to_url(target) is None:
             self.hint.emit(HINT)
             return
-        self._store.add_bookmark(self.channel_id, title, target)
+        self._store.add_bookmark(self.project_id, title, target)
         self.reload()
 
     def _open(self, target: str) -> None:
