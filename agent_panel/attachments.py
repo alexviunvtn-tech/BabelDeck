@@ -31,6 +31,8 @@ def _rel(root: Path, path: Path) -> str:
 
 def _new_file(project_root: Path, name: str, now: datetime):
     """Opens a new file for writing under ATTACH_DIR: YYYYMMDD-HHMMSS_<name>, then -2, -3… Never an existing one."""
+    if not project_root.is_dir():  # moved or deleted: never create the project folder
+        raise AttachError(f"The project folder is missing: {project_root}")
     root = project_root.resolve()
     folder = project_root / ATTACH_DIR
     folder.mkdir(parents=True, exist_ok=True)

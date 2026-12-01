@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from agent_panel.store import Message
@@ -112,3 +114,30 @@ def test_token_label_hides_default(qtbot):
     assert token_text(v, msg(1, "agent", en="hi", tin=10, tout=5, effort="low")) == "15 tokens · low"
     assert token_text(v, msg(2, "agent", en="hi", tin=10, tout=5)) == "15 tokens"
     assert token_text(v, msg(3, "agent", en="hi")) is None
+
+
+def test_chips_rendered_in_thread(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QWidget
+
+    from agent_panel.store import Attachment
+    from agent_panel.ui import composer
+    img = tmp_path / ".babeldeck" / "attachments" / "x.png"
+    img.parent.mkdir(parents=True)
+    QImage(400, 200, QImage.Format_RGB32).save(str(img))
+    files = {1: [Attachment(1, 1, ".babeldeck/attachments/x.png", "x.png", "image", 1, None),
+                 Attachment(2, 1, "Source/Car.as", "Car.as", "file", 1, None)]}
+    v = ThreadView(load_theme("default"), tmp_path, lambda mid: files.get(mid, []))
+    qtbot.addWidget(v)
+    v.append(msg(1, "user", ru="смотри", en="look"))
+    v.append(msg(2, "agent", ru="вижу", en="I see"))
+    chips = v.bubble(1).findChildren(QWidget, "AttachmentChip")
+    assert [c.property("kind") for c in chips] == ["image", "file"]
+    assert v.bubble(2).findChildren(QWidget, "AttachmentChip") == []
+    thumb = chips[0].findChild(QLabel, "AttachmentThumb").pixmap()
+    assert (thumb.width(), thumb.height()) == (160, 80)
+    opened = []
+    monkeypatch.setattr(composer.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    qtbot.mouseClick(chips[1], Qt.LeftButton)
+    assert [Path(p) for p in opened] == [tmp_path / "Source" / "Car.as"]  # opened only on Master's click

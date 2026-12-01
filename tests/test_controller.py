@@ -56,8 +56,8 @@ def test_two_chats_run_in_parallel(qtbot, env):
     a, _, _ = make(delay=0.3)
     b, _, _ = make(delay=0.3)
     t0 = time.perf_counter()
-    a.composer.send_requested.emit("hi a", "hi a")
-    b.composer.send_requested.emit("hi b", "hi b")
+    a.composer.send_requested.emit("hi a", "hi a", [])
+    b.composer.send_requested.emit("hi b", "hi b", [])
     qtbot.waitUntil(lambda: turn_done(store, a) and turn_done(store, b), timeout=3000)
     assert time.perf_counter() - t0 < 0.55  # one after another would take 0.6 s
 
@@ -66,7 +66,7 @@ def test_reply_translated_and_tokens_saved(qtbot, env):
     store, make = env
     c, sessions, statuses = make()
     c.set_active(True)
-    c.composer.send_requested.emit("fix it", "почини")
+    c.composer.send_requested.emit("fix it", "почини", [])
     qtbot.waitUntil(lambda: any(m.role == "agent" and m.text_ru for m in store.messages(c.thread.id)), timeout=3000)
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     user, agent = store.messages(c.thread.id)
@@ -80,7 +80,7 @@ def test_reply_translated_and_tokens_saved(qtbot, env):
 def test_inactive_chat_turns_new(qtbot, env):
     store, make = env
     c, _, statuses = make()
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     qtbot.waitUntil(lambda: statuses[-1] == "new", timeout=3000)
     c.set_active(True)
@@ -104,7 +104,7 @@ def test_permission_in_background_chat_sets_badge(qtbot, env):
     script = [lambda c, t: PermissionAsked(c, "r1", "Bash", "git status"), "WAIT",
               lambda c, t: TurnDone(c, None, None, None)]
     c, sessions, statuses = make(script=script)
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: "needs_permission" in statuses, timeout=3000)
     [card] = c.widget.findChildren(PermissionCard)
     assert card.findChild(QPushButton, "AllowOnceButton").isEnabled()  # waits for Master
@@ -118,7 +118,7 @@ def test_unanswered_card_locked_when_turn_ends(qtbot, env):
     script = [lambda c, t: PermissionAsked(c, "r1", "Bash", "rm x"), "WAIT",
               lambda c, t: TurnDone(c, None, None, None)]
     c, sessions, statuses = make(script=script)
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: "needs_permission" in statuses, timeout=3000)
     c.composer.stop_requested.emit()
     assert sessions[0].stopped
@@ -131,7 +131,7 @@ def test_session_id_saved_on_start(qtbot, env):
     store, make = env
     script = [lambda c, t: SessionStarted(c, "early-id"), "WAIT", lambda c, t: TurnDone(c, None, None, None)]
     c, sessions, _ = make(script=script)
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: store.thread(c.thread.id).agent_session_id == "early-id", timeout=3000)
     assert not any(m.tokens_out for m in store.messages(c.thread.id))  # turn still running
     sessions[0].stop_turn()
@@ -141,7 +141,7 @@ def test_session_resumes_with_saved_id(qtbot, env):
     store, make = env
     c, sessions, _ = make()
     store.set_session_id(c.thread.id, "saved")
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: bool(sessions), timeout=3000)
     assert sessions[0].session_id == "saved"
 
@@ -150,8 +150,8 @@ def test_failed_agent_does_not_affect_other_chat(qtbot, env):
     store, make = env
     bad, _, bad_status = make(script=[lambda c, t: AgentFailed(c, "claude not found")])
     good, _, _ = make()
-    bad.composer.send_requested.emit("x", "x")
-    good.composer.send_requested.emit("y", "y")
+    bad.composer.send_requested.emit("x", "x", [])
+    good.composer.send_requested.emit("y", "y", [])
     qtbot.waitUntil(lambda: turn_done(store, good), timeout=3000)
     qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(bad.thread.id)), timeout=3000)
     assert store.messages(bad.thread.id)[-1].text_en == "claude not found"
@@ -161,8 +161,8 @@ def test_failed_agent_does_not_affect_other_chat(qtbot, env):
 def test_message_while_busy_is_queued(qtbot, env):
     store, make = env
     c, sessions, _ = make(delay=0.1)
-    c.composer.send_requested.emit("one", "one")
-    c.composer.send_requested.emit("two", "two")
+    c.composer.send_requested.emit("one", "one", [])
+    c.composer.send_requested.emit("two", "two", [])
     qtbot.waitUntil(lambda: sum(1 for m in store.messages(c.thread.id) if m.tokens_out) == 2, timeout=3000)
     roles = [(m.role, m.text_en) for m in store.messages(c.thread.id)]
     assert roles == [("user", "one"), ("user", "two"), ("agent", "done: one"), ("agent", "done: two")]
@@ -171,7 +171,7 @@ def test_message_while_busy_is_queued(qtbot, env):
 def test_history_shown_on_open(qtbot, env):
     store, make = env
     c, _, _ = make()
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     reopened = ThreadController(c.thread, c.chat, c.project, store, c._worker, lambda *a: None, load_theme("default"))
     qtbot.addWidget(reopened.widget)
@@ -184,7 +184,7 @@ def test_missing_agy_binary_leaves_thread_idle(qtbot, env):
     c, _, statuses = make()
     c._factory = lambda thread_id, cwd, sid: AgySession(thread_id, cwd, sid, command=[r"Z:\nope\agy.exe"])
     c.set_active(True)
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.thread.id)), timeout=5000)
     qtbot.wait(100)
     assert statuses[-1] == "idle" and not c.composer.stop_button.isEnabled()
@@ -209,9 +209,9 @@ def test_failed_turn_tokens_do_not_land_on_old_reply(qtbot, env):
     # turn 1: a reply, then the process dies (no TurnDone); turn 2: no text, only TurnDone with tokens
     c, _, _ = make(script=[lambda ch, t: AgentText(ch, "first reply") if t == "one" else TurnDone(ch, 999, 999, None),
                            lambda ch, t: AgentFailed(ch, "crashed") if t == "one" else Notice(ch, "ok")])
-    c.composer.send_requested.emit("one", "one")
+    c.composer.send_requested.emit("one", "one", [])
     qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.thread.id)), timeout=3000)
-    c.composer.send_requested.emit("two", "two")
+    c.composer.send_requested.emit("two", "two", [])
     qtbot.waitUntil(lambda: any(m.role == "notice" for m in store.messages(c.thread.id)), timeout=3000)
     [reply] = [m for m in store.messages(c.thread.id) if m.role == "agent"]
     assert (reply.tokens_in, reply.tokens_out) == (None, None)
@@ -221,7 +221,7 @@ def test_resume_failure_suggests_new_thread(qtbot, env):
     store, make = env
     c, _, _ = make(script=[lambda ch, t: AgentFailed(ch, "No conversation found with session ID: old")])
     store.set_session_id(c.thread.id, "old")
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: any(m.role == "notice" for m in store.messages(c.thread.id)), timeout=3000)
     notice = [m for m in store.messages(c.thread.id) if m.role == "notice"][-1]
     assert "New thread" in notice.text_en
@@ -230,7 +230,7 @@ def test_resume_failure_suggests_new_thread(qtbot, env):
 def test_plain_failure_without_resume_has_no_hint(qtbot, env):
     store, make = env
     c, _, _ = make(script=[lambda ch, t: AgentFailed(ch, "boom")])
-    c.composer.send_requested.emit("x", "x")
+    c.composer.send_requested.emit("x", "x", [])
     qtbot.waitUntil(lambda: any(m.role == "error" for m in store.messages(c.thread.id)), timeout=3000)
     qtbot.wait(50)
     assert not any(m.role == "notice" for m in store.messages(c.thread.id))
@@ -245,7 +245,7 @@ def test_set_choice_saves_and_notifies(qtbot, env):
     thread = store.thread(c.thread.id)
     assert (thread.model, thread.effort) == ("opus", "high")
     assert store.messages(c.thread.id)[-1].text_en == "Model: opus · Effort: high — from your next message."
-    c.composer.send_requested.emit("hi", "hi")
+    c.composer.send_requested.emit("hi", "hi", [])
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     assert sessions[0].choice == Choice("opus", "high")
     c.set_choice(Choice(None, "low"))  # a live session gets it too
@@ -257,7 +257,7 @@ def test_reply_signed_with_turn_choice(qtbot, env):
     store, make = env
     c, sessions, _ = make()
     c.set_choice(Choice("sonnet", "low"))
-    c.composer.send_requested.emit("hi", "hi")
+    c.composer.send_requested.emit("hi", "hi", [])
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     [reply] = [m for m in store.messages(c.thread.id) if m.role == "agent"]
     assert (reply.model, reply.effort) == ("sonnet", "low")  # FakeSession does not stamp: turn_choice is used
@@ -266,7 +266,7 @@ def test_reply_signed_with_turn_choice(qtbot, env):
 def test_reply_signed_with_stamped_choice(qtbot, env):
     store, make = env
     c, _, _ = make(script=[lambda ch, t: AgentText(ch, "r", Choice("opus", None)), lambda ch, t: TurnDone(ch, 1, 1, None)])
-    c.composer.send_requested.emit("hi", "hi")
+    c.composer.send_requested.emit("hi", "hi", [])
     qtbot.waitUntil(lambda: turn_done(store, c), timeout=3000)
     [reply] = [m for m in store.messages(c.thread.id) if m.role == "agent"]
     assert (reply.model, reply.effort) == ("opus", None)

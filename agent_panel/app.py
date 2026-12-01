@@ -17,12 +17,13 @@ from agent_panel.orders import (AGENT_LABELS, OrderError, build_prompt, check_re
 from agent_panel.store import Chat, Project, Store, Thread
 from agent_panel.translate.worker import TranslationWorker
 from agent_panel.ui.chat_view import ThreadView
-from agent_panel.ui.composer import Composer
+from agent_panel.ui.composer import Composer, FileRef
 from agent_panel.ui.permission_card import PermissionCard
 from agent_panel.ui.theme import Theme
 
 SessionFactory = Callable[[int, Path, str | None], AgentSession]
 BriefSource = Callable[[], tuple[str | None, bool]]  # (brief text for the agent, ready)
+ATTACH_NOTICE = "Attachments are copied to .babeldeck\\attachments in the project folder."
 
 
 class ThreadController(QObject):
@@ -55,8 +56,8 @@ class ThreadController(QObject):
         self._resuming = False  # a saved session id was used and the agent has not confirmed it yet
         self._status = "idle"
 
-        self.view = ThreadView(theme)
-        self.composer = Composer(store, theme, validate=self.validate)
+        self.view = ThreadView(theme, project.path, store.attachments_for_message)
+        self.composer = Composer(store, theme, validate=self.validate, project_root=lambda: self.project.path)
         self.widget = QWidget()
         self.widget.setObjectName("ChatPage")
         lay = QVBoxLayout(self.widget)
@@ -124,23 +125,31 @@ class ThreadController(QObject):
             return str(e)
         return None
 
-    def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...]) -> None:
-        """The thread's first message carries the project and chat briefs; '#N' refs add those threads' results."""
+    def send_order(self, body_en: str, body_ru: str, refs: tuple[int, ...], files: list[FileRef] = ()) -> None:
+        """The thread's first message carries the project and chat briefs; '#N' refs add those threads' results;
+        files (already in the project folder) are listed by path."""
         first = not any(m.role == "user" for m in self._store.messages(self.thread.id))
-        self.view.append(self._store.add_message(self.thread.id, "user", text_ru=body_ru, text_en=body_en))
+        first_in_project = bool(files) and not self._store.has_attachments(self.project.id)
+        m = self._store.add_message(self.thread.id, "user", text_ru=body_ru, text_en=body_en)
+        for path_rel, name, kind in files:
+            self._store.add_attachment(self.project.id, path_rel, name, kind, message_id=m.id)
+        self.view.append(m)
+        if first_in_project:
+            self._add("notice", ATTACH_NOTICE)
         self.order_sent.emit(self.thread.id)
         context = [(n, AGENT_LABELS[self._store.thread(n).agent], thread_summary_en(self._store, n)) for n in refs]
+        paths = [f[0] for f in files]
         if self._waiting_brief:  # an earlier order still waits for the brief: keep the messages in order
-            self._waiting_brief.append((body_en, context))
+            self._waiting_brief.append((body_en, context, paths))
             return
         if not first:
-            self._dispatch(build_prompt(body_en, None, None, context))
+            self._dispatch(build_prompt(body_en, None, None, context, paths))
             return
         (brief, ready), (chat_brief, chat_ready) = self._brief(), self._chat_brief()
         if ready and chat_ready:
-            self._dispatch(self._with_brief(body_en, context, brief, chat_brief))
+            self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief))
             return
-        self._waiting_brief.append((body_en, context))
+        self._waiting_brief.append((body_en, context, paths))
         self._add("notice", "Waiting for brief translation…")
         self._set_status("working")
         self._brief_timer.start(self.brief_wait_ms)
@@ -161,18 +170,19 @@ class ThreadController(QObject):
 
     def _flush_brief(self, brief: str | None, chat_brief: str | None) -> None:
         self._brief_timer.stop()
-        (body_en, context), *rest = self._waiting_brief
+        (body_en, context, paths), *rest = self._waiting_brief
         self._waiting_brief = []
-        self._dispatch(self._with_brief(body_en, context, brief, chat_brief))
-        for body, ctx in rest:
-            self._dispatch(build_prompt(body, None, None, ctx))
+        self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief))
+        for body, ctx, files in rest:
+            self._dispatch(build_prompt(body, None, None, ctx, files))
 
-    def _with_brief(self, body_en: str, context: list, brief: str | None, chat_brief: str | None) -> str:
+    def _with_brief(self, body_en: str, context: list, paths: list[str], brief: str | None,
+                    chat_brief: str | None) -> str:
         project, chat = self._store.project(self.project.id), self._store.chat(self.chat.id)
         if any(text and text == row.brief_ru and row.brief_en_of != row.brief_ru
                for text, row in ((brief, project), (chat_brief, chat))):
             self._add("notice", "Brief sent in Russian: translation unavailable.")
-        return build_prompt(body_en, brief, (chat.title, chat_brief) if chat_brief else None, context)
+        return build_prompt(body_en, brief, (chat.title, chat_brief) if chat_brief else None, context, paths)
 
     # ------------------------------------------------------------ composer side
 
@@ -182,9 +192,9 @@ class ThreadController(QObject):
         self._jobs[job] = None
         self._worker.submit(job, text_ru, "ru", "en")
 
-    def _send(self, text_en: str, text_ru: str) -> None:
+    def _send(self, text_en: str, text_ru: str, files: list[FileRef]) -> None:
         order = parse_order(text_ru)  # the composer already ran validate()
-        self.send_order(strip_mention(text_en) if order.agent else text_en, order.body, order.refs)
+        self.send_order(strip_mention(text_en) if order.agent else text_en, order.body, order.refs, files)
 
     def _dispatch(self, prompt_en: str) -> None:
         if self._session is None:

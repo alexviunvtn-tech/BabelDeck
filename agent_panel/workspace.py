@@ -7,10 +7,12 @@ from typing import Callable, Literal
 from PySide6.QtCore import QObject, Signal
 
 from agent_panel.agents.models import AGY_CATALOG, AgyModel, Choice, default_choice
-from agent_panel.app import ThreadController, SessionFactory, session_factory as default_session_factory
+from agent_panel.app import (ATTACH_NOTICE, SessionFactory, ThreadController,
+                             session_factory as default_session_factory)
 from agent_panel.orders import OrderError, check_refs, parse_order, strip_mention
 from agent_panel.store import Agent, Chat, Project, Store, Thread
 from agent_panel.translate.worker import TranslationWorker
+from agent_panel.ui.composer import FileRef
 from agent_panel.ui.theme import Theme
 
 SUMMARY_CHARS = 300
@@ -83,17 +85,34 @@ class Workspace(QObject):
     def add_chat(self, project_id: int, title: str) -> Chat:
         return self._store.add_chat(project_id, title)
 
-    def post(self, chat_id: int, text_en: str, text_ru: str, choice: Choice | None = None) -> None:
+    def post(self, chat_id: int, text_en: str, text_ru: str, choice: Choice | None = None,
+             files: list[FileRef] = ()) -> None:
         """A chat message. '@agent' first opens a thread with a task; anything else is a note.
         The agent and '#N' refs come from the Russian original only: the translator may mangle them.
-        choice: the new thread's model and effort; None = the defaults from Settings."""
+        choice: the new thread's model and effort; None = the defaults from Settings.
+        files: already in the project folder (the composer copied them); shown in the feed, listed to the agent."""
         order = parse_order(text_ru)
+        project_id = self._store.chat(chat_id).project_id
         if order.agent is None:
-            self._store.add_feed(chat_id, "note", text_ru=text_ru, text_en=text_en)
+            first_in_project = bool(files) and not self._store.has_attachments(project_id)
+            item = self._store.add_feed(chat_id, "note", text_ru=text_ru, text_en=text_en)
+            self._attach_to_feed(project_id, item.id, files)
+            if first_in_project:
+                self._store.add_feed(chat_id, "status", text_ru=ATTACH_NOTICE, text_en=ATTACH_NOTICE)
             return
-        check_refs(order, self._store, self._store.chat(chat_id).project_id)
+        check_refs(order, self._store, project_id)
         thread = self._open(chat_id, order.agent, order.body, text_ru, text_en, choice=choice)
-        self.controller(thread.id).send_order(strip_mention(text_en), order.body, order.refs)
+        self.controller(thread.id).send_order(strip_mention(text_en), order.body, order.refs, files)
+        # after the thread's own rows: its first-attachment notice must see an empty project
+        self._attach_to_feed(project_id, self._order_item(thread.id), files)
+
+    def _attach_to_feed(self, project_id: int, feed_id: int, files: list[FileRef]) -> None:
+        for path_rel, name, kind in files:
+            self._store.add_attachment(project_id, path_rel, name, kind, feed_id=feed_id)
+
+    def _order_item(self, thread_id: int) -> int:
+        chat_id = self._store.thread(thread_id).chat_id
+        return next(f.id for f in self._store.feed(chat_id) if f.kind == "order" and f.thread_id == thread_id)
 
     def _open(self, chat_id: int, agent: Agent, body_ru: str, text_ru: str, text_en: str | None,
               task_id: int | None = None, choice: Choice | None = None) -> Thread:

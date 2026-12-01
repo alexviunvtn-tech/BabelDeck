@@ -14,7 +14,7 @@ def make(qtbot, tmp_path):
         c = Composer(store, load_theme("default"))
         qtbot.addWidget(c)
         sent, asked = [], []
-        c.send_requested.connect(lambda en, ru: sent.append((en, ru)))
+        c.send_requested.connect(lambda en, ru, files: sent.append((en, ru)))
         c.translate_requested.connect(asked.append)
         return c, store, sent, asked
 
@@ -108,3 +108,115 @@ def test_failure_other_than_placeholders_says_so(make):
     c.translation_failed("model file missing or changed: E:/Slack/models/manifest.json")
     assert "Translation failed" in c.failure_label.text() and "manifest.json" in c.failure_label.text()
     assert "protected text" not in c.failure_label.text()
+
+
+# ---------------------------------------------------------------- attachments: drop and paste
+
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, QUrl
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QLabel, QWidget
+
+
+@pytest.fixture
+def drop(qtbot, tmp_path):
+    root, outside = tmp_path / "game", tmp_path / "Downloads"
+    root.mkdir()
+    outside.mkdir()
+    store = Store(tmp_path / "p.db")
+    store.set_setting("preview", "0")
+    c = Composer(store, load_theme("default"), project_root=lambda: root)
+    qtbot.addWidget(c)
+    sent = []
+    c.send_requested.connect(lambda en, ru, files: sent.append((en, ru, files)))
+    return c, root, outside, sent
+
+
+def urls(*paths):
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+    return mime
+
+
+def chips(c):
+    return c.findChildren(QWidget, "AttachmentChip")
+
+
+def test_drop_files_adds_chips(drop):
+    c, root, outside, _ = drop
+    (outside / "wheel.png").write_bytes(b"png")
+    (root / "Car.as").write_text("x")
+    mime = urls(outside / "wheel.png", root / "Car.as")
+    assert c.edit.canInsertFromMimeData(mime)
+    c.edit.insertFromMimeData(mime)  # what a drop on the text field and Ctrl+V both do
+    assert [f[0] for f in c.files()] == [c.files()[0][0], "Car.as"]
+    assert c.files()[0][0].startswith(".babeldeck/attachments/") and c.files()[0][2] == "image"
+    assert [ch.findChild(QLabel, "AttachmentName").text() for ch in chips(c)] == ["wheel.png", "Car.as"]
+    assert [ch.property("kind") for ch in chips(c)] == ["image", "file"]
+    assert c.edit.toPlainText() == ""  # no file URLs pasted as text
+    assert not c.findChild(QWidget, "AttachmentBar").isHidden()
+
+
+def test_drop_folder_shows_hint(drop):
+    c, root, outside, _ = drop
+    (outside / "a.txt").write_text("a")
+    c.edit.insertFromMimeData(urls(outside, outside / "a.txt"))
+    assert c.hint_label.text() == "Folders can't be attached: drop the files."
+    assert not c.hint_label.isHidden()
+    assert [f[1] for f in c.files()] == ["a.txt"]  # the rest is attached
+
+
+def test_remove_chip_keeps_file_on_disk(drop):
+    c, root, outside, _ = drop
+    (outside / "a.txt").write_text("a")
+    c.edit.insertFromMimeData(urls(outside / "a.txt"))
+    [(rel, _name, _kind)] = c.files()
+    [chip] = chips(c)
+    chip.findChild(QWidget, "RemoveAttachmentButton").click()
+    assert c.files() == [] and chips(c) == []
+    assert (root / rel).read_text() == "a"
+
+
+def test_paste_image_creates_png_chip(drop):
+    c, root, outside, _ = drop
+    image = QImage(8, 8, QImage.Format_RGB32)
+    image.fill(QColor(200, 10, 10))
+    mime = QMimeData()
+    mime.setImageData(image)
+    c.edit.insertFromMimeData(mime)
+    [(rel, name, kind)] = c.files()
+    assert rel.endswith("_clipboard.png") and (name, kind) == ("clipboard.png", "image")
+    assert QImage(str(root / rel)).width() == 8
+
+
+def test_plain_text_paste_still_works(drop):
+    c, *_ = drop
+    mime = QMimeData()
+    mime.setText("просто текст")
+    c.edit.insertFromMimeData(mime)
+    assert c.edit.toPlainText() == "просто текст" and c.files() == []
+
+
+def test_send_with_only_files(drop):
+    c, root, outside, sent = drop
+    (outside / "a.txt").write_text("a")
+    c.send_button.click()
+    assert sent == []  # nothing to send
+    c.edit.insertFromMimeData(urls(outside / "a.txt"))
+    files = c.files()
+    c.send_button.click()
+    assert sent == [("(see attached files)", "(see attached files)", files)]
+    assert c.files() == [] and chips(c) == []
+    c.edit.insertFromMimeData(urls(outside / "a.txt"))
+    files = c.files()
+    c.edit.setPlainText("@claude")
+    c.send_button.click()
+    assert sent[-1] == ("@claude (see attached files)", "@claude (see attached files)", files)
+
+
+def test_no_project_root_no_attachments(make):
+    c, *_ = make()
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(Path(__file__)))])
+    assert not c.edit.canInsertFromMimeData(mime) or c.files() == []

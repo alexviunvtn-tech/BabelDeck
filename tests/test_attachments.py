@@ -128,3 +128,12 @@ def test_clipboard_png_saved(root, qapp):
     back = QImage(str(root / rel))
     assert (back.width(), back.height()) == (4, 3)
     assert save_clipboard_image(root, image, NOW)[0] == ".babeldeck/attachments/20261201-110512_clipboard-2.png"
+
+
+def test_missing_project_folder_not_created(tmp_path, outside):
+    src = outside / "a.txt"
+    src.write_text("a")
+    gone = tmp_path / "moved away"
+    with pytest.raises(AttachError, match=r"^The project folder is missing: "):
+        prepare(gone, src, NOW)
+    assert not gone.exists()

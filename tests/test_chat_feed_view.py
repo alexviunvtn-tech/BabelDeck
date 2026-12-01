@@ -90,7 +90,7 @@ def test_order_may_ref_thread_of_other_chat(env, qtbot):
     doc = store.add_thread(design.id, "doc", "claude")
     store.add_message(doc.id, "agent", text_en="Spec is in Docs/")
     v = view()
-    v.composer.send_requested.emit("audit, see", f"@agy проверь #{doc.id}")
+    v.composer.send_requested.emit("audit, see", f"@agy проверь #{doc.id}", [])
     qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
     assert f"Context from thread #{doc.id} (Claude Code):\nSpec is in Docs/" in sessions[0].sent[0]
 
@@ -164,7 +164,7 @@ def test_post_parses_russian_original(env, qtbot):
     old = store.add_thread(ch.id, "old", "agy")
     store.add_message(old.id, "agent", text_en="Wheel is in Car.cpp")
     v = view()
-    v.composer.send_requested.emit("claude fix the wheel, see №12", f"@claude почини колесо, см. #{old.id}")
+    v.composer.send_requested.emit("claude fix the wheel, see №12", f"@claude почини колесо, см. #{old.id}", [])
     [chat] = [c for c in store.threads(ch.id) if c.id != old.id]
     assert chat.agent == "claude"
     qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
@@ -177,7 +177,7 @@ def test_post_parses_russian_original(env, qtbot):
 def test_note_posted_without_agent(env):
     store, ws, ch, view, sessions = env
     v = view()
-    v.composer.send_requested.emit("just a note", "просто заметка")
+    v.composer.send_requested.emit("just a note", "просто заметка", [])
     assert [w.objectName() for w in v.feed_items()] == ["FeedNote"] and sessions == []
 
 
@@ -259,3 +259,80 @@ def test_new_thread_pick_only_for_its_agent(env, monkeypatch):
     agy, claude = store.threads(ch.id)
     assert (agy.model, agy.effort) == (None, None)
     assert (claude.model, claude.effort) == ("opus", "high")
+
+
+# ---------------------------------------------------------------- attachments in the chat feed
+
+from PySide6.QtCore import QMimeData, QUrl
+
+
+def _drop(v, *paths):
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+    v.composer.edit.insertFromMimeData(mime)
+
+
+@pytest.fixture
+def fenv(qtbot, tmp_path):
+    store = Store(tmp_path / "p.db")
+    store.set_setting("preview", "0")
+    worker = TranslationWorker(FakeTranslator())
+    worker.start()
+    sessions = []
+
+    def session_factory(thread, _store):
+        def make(thread_id, cwd, sid):
+            s = FakeSession(thread_id, cwd, sid, REPLY)
+            sessions.append(s)
+            return s
+        return make
+
+    ws = Workspace(store, worker, load_theme("default"), session_factory=session_factory)
+    root, outside = tmp_path / "game", tmp_path / "Downloads"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "wheel.png").write_bytes(b"png")
+    _, ch = ws.add_project("game", root)
+    v = ChatFeedView(ch.id, store, ws, load_theme("default"))
+    qtbot.addWidget(v)
+    yield store, ws, ch, v, sessions, root, outside
+    ws.shutdown()
+    worker.shutdown()
+
+
+def test_order_with_files_in_chat_feed_goes_to_new_thread(fenv, qtbot):
+    store, ws, ch, v, sessions, root, outside = fenv
+    _drop(v, outside / "wheel.png")
+    [(rel, _, _)] = v.composer.files()
+    v.composer.edit.setPlainText("@claude look")
+    v.composer.send_button.click()
+    [t] = store.threads(ch.id)
+    [m] = [m for m in store.messages(t.id) if m.role == "user"]
+    assert [a.path_rel for a in store.attachments_for_message(m.id)] == [rel]
+    assert sessions[0].sent[0].endswith(f"Attached files:\n- `{rel}`")
+    assert (root / rel).read_bytes() == b"png"
+
+
+def test_note_with_files_stays_in_feed(fenv):
+    store, ws, ch, v, sessions, root, outside = fenv
+    _drop(v, outside / "wheel.png")
+    v.composer.edit.setPlainText("скрин колеса")
+    v.composer.send_as_is_button.click()
+    note = next(f for f in store.feed(ch.id) if f.kind == "note")
+    assert [a.name for a in store.attachments_for_feed(note.id)] == ["wheel.png"]
+    assert store.threads(ch.id) == [] and sessions == []
+    notices = [f.text_en for f in store.feed(ch.id) if f.kind == "status"]
+    assert notices == ["Attachments are copied to .babeldeck\\attachments in the project folder."]
+
+
+def test_chips_rendered_in_thread_and_feed(fenv, qtbot):
+    store, ws, ch, v, sessions, root, outside = fenv
+    _drop(v, outside / "wheel.png")
+    v.composer.edit.setPlainText("@claude look")
+    v.composer.send_button.click()
+    order = next(w for w in v.feed_items() if w.objectName() == "FeedOrder")
+    assert [c.property("kind") for c in order.findChildren(QWidget, "AttachmentChip")] == ["image"]
+    [t] = store.threads(ch.id)
+    view = ws.controller(t.id).view
+    [m] = [m for m in store.messages(t.id) if m.role == "user"]
+    assert len(view.bubble(m.id).findChildren(QWidget, "AttachmentChip")) == 1

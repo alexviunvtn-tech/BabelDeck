@@ -9,7 +9,7 @@ from agent_panel.store import FeedItem, Store
 from agent_panel.workspace import Workspace
 
 from .bookmarks import BookmarksBar
-from .composer import Composer
+from .composer import Composer, FileRef, chip_row
 from .dialogs import NewThreadDialog
 from .theme import Theme
 
@@ -89,7 +89,8 @@ class ChatFeedView(QWidget):
         self._scroll.setWidgetResizable(True)
         self._scroll.setWidget(self.feed_widget)
 
-        self.composer = Composer(store, theme, validate=self.validate, completions=self.completions)
+        self.composer = Composer(store, theme, validate=self.validate, completions=self.completions,
+                                 project_root=lambda: store.project(self.project_id).path)
         self.composer.edit.setPlaceholderText("Message… @claude or @agy first gives an order (Ctrl+Enter to send)")
         self.composer.translate_requested.connect(self._translate)
         self.composer.send_requested.connect(self._post)
@@ -143,6 +144,10 @@ class ChatFeedView(QWidget):
         frame.setObjectName(_FEED_NAMES[item.kind])
         lay = QVBoxLayout(frame)
         lay.addWidget(_text("FeedText", item.text_ru if item.text_ru is not None else item.text_en or ""))
+        chips = chip_row(self._theme, self._store.project(self.project_id).path,
+                         self._store.attachments_for_feed(item.id))
+        if chips is not None:
+            lay.addWidget(chips)
         if item.thread_id is not None and self._store.thread_exists(item.thread_id):
             if item.kind == "order":
                 lay.addWidget(self._preview(item.thread_id))
@@ -177,11 +182,11 @@ class ChatFeedView(QWidget):
         else:
             self.composer.set_translation(text_en)
 
-    def _post(self, text_en: str, text_ru: str) -> None:
+    def _post(self, text_en: str, text_ru: str, files: list[FileRef] = ()) -> None:
         pick, self._next_choice = self._next_choice, None
         # only for the order the dialog wrote; anything else (None) takes the Settings defaults
         choice = pick[1] if pick and parse_order(text_ru).agent == pick[0] else None
-        self._ws.post(self.chat_id, text_en, text_ru, choice)
+        self._ws.post(self.chat_id, text_en, text_ru, choice, files)
         self.refresh()
 
     def _new_thread(self) -> None:

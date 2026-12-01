@@ -1,9 +1,14 @@
-"""Message feed of one thread. Agent replies are shown in Russian, the English original folds out."""
+"""Message feed of one thread. Agent replies are shown in Russian, the English original folds out; attached
+files show as chips under the text."""
+from pathlib import Path
+from typing import Callable
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from agent_panel.store import Message
+from agent_panel.store import Attachment, Message
 
+from .composer import chip_row
 from .theme import Theme
 
 _LINE_NAMES = {"tool": "ToolLine", "notice": "NoticeLine", "error": "ErrorLine"}
@@ -30,7 +35,7 @@ def _text_label(name: str, markdown: bool) -> QLabel:
 class _Bubble(QFrame):
     """User or agent message: main text, folded original, token count."""
 
-    def __init__(self, m: Message, theme: Theme):
+    def __init__(self, m: Message, theme: Theme, root: Path | None = None, files: list[Attachment] = ()):
         super().__init__()
         self.setObjectName("UserBubble" if m.role == "user" else "AgentBubble")
         self.text = _text_label("MessageText", markdown=m.role == "agent")
@@ -42,8 +47,10 @@ class _Bubble(QFrame):
         self.tokens = QLabel()
         self.tokens.setObjectName("TokenLabel")
         lay = QVBoxLayout(self)
-        for w in (self.text, self.original, self.toggle, self.tokens):
-            lay.addWidget(w)
+        for w in (self.text, chip_row(theme, root, files) if root else None, self.original, self.toggle,
+                  self.tokens):
+            if w is not None:
+                lay.addWidget(w)
         self.original.hide()  # after parenting: hiding a parentless widget does not stick
         self.set_message(m)
 
@@ -62,13 +69,15 @@ class _Bubble(QFrame):
 
 
 class ThreadView(QWidget):
-    def __init__(self, theme: Theme):
+    def __init__(self, theme: Theme, project_root: Path | None = None,
+                 attachments: Callable[[int], list[Attachment]] = lambda _message_id: []):
         super().__init__()
         self.setObjectName("ThreadView")
         self._theme = theme
+        self._root, self._attachments = project_root, attachments
         self._items: dict[int, QWidget] = {}
         self._feed = QWidget()
-        self._feed.setObjectName("ChatFeed")
+        self._feed.setObjectName("ThreadFeed")
         self._layout = QVBoxLayout(self._feed)
         self._layout.addStretch(1)
         self._scroll = QScrollArea()
@@ -94,7 +103,7 @@ class ThreadView(QWidget):
             w = _text_label(_LINE_NAMES[m.role], markdown=False)
             w.setText(m.text_ru or m.text_en or "")
         else:
-            w = _Bubble(m, self._theme)
+            w = _Bubble(m, self._theme, self._root, self._attachments(m.id) if self._root else [])
         self._items[m.id] = w
         self.append_widget(w)
 

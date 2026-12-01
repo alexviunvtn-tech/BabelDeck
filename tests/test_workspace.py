@@ -578,3 +578,47 @@ def test_activity_items_carry_project_and_chat(env, qtbot):
     qtbot.waitUntil(lambda: len(ws.activity()) == 1, timeout=3000)
     [item] = ws.activity()
     assert (item.kind, item.project_id, item.chat_id, item.thread_id) == ("review", project.id, phase.id, t.id)
+
+
+# ---------------------------------------------------------------- attachments
+
+NOTICE = "Attachments are copied to .babeldeck\\attachments in the project folder."
+FILES = [(".babeldeck/attachments/20261201-110512_wheel.png", "wheel.png", "image"), ("Source/Car.as", "Car.as", "file")]
+
+
+def test_prompt_gets_attached_files_block(env, qtbot):
+    ws, store, sessions, *_ = env
+    ch = new_chat(store)
+    ws.post(ch.id, "@claude look", "@claude смотри", files=FILES)
+    assert sessions[0].sent == ["Task:\nlook\n\nAttached files:\n"
+                                "- `.babeldeck/attachments/20261201-110512_wheel.png`\n- `Source/Car.as`"]
+    [t] = store.threads(ch.id)
+    [m] = [m for m in store.messages(t.id) if m.role == "user"]
+    assert [(a.path_rel, a.name, a.kind) for a in store.attachments_for_message(m.id)] == FILES
+    [order] = store.feed(ch.id)
+    assert [a.path_rel for a in store.attachments_for_feed(order.id)] == [f[0] for f in FILES]
+    qtbot.waitUntil(lambda: task_status(store, t.id) == "needs_review", timeout=3000)
+    ws.controller(t.id).composer.send_requested.emit("again", "again", [("x.txt", "x.txt", "file")])
+    assert sessions[0].sent[1] == "Task:\nagain\n\nAttached files:\n- `x.txt`"  # any message may carry files
+
+
+def test_first_attachment_notice_once_per_project(env):
+    ws, store, *_ = env
+    ch = new_chat(store)
+    ws.post(ch.id, "@claude a", "@claude а")
+    ws.post(ch.id, "@claude b", "@claude б", files=FILES[:1])
+    ws.post(ch.id, "@claude c", "@claude в", files=FILES[1:])
+    t0, t1, t2 = store.threads(ch.id)
+    notices = lambda t: [m.text_en for m in store.messages(t.id) if m.role == "notice"]  # noqa: E731
+    assert (notices(t0), notices(t1), notices(t2)) == ([], [NOTICE], [])
+    other = new_chat(store, "other")
+    ws.post(other.id, "@claude d", "@claude г", files=FILES[:1])
+    assert notices(store.threads(other.id)[0]) == [NOTICE]  # each project gets it once
+
+
+def test_paths_survive_translation():
+    from agent_panel.translate.protect import mask, unmask
+    text = "смотри `.babeldeck/attachments/20261201-110512_Скриншот 1.png` и `Source/Car.as`"
+    masked, table = mask(text)
+    assert ".babeldeck" not in masked and "Скриншот" not in masked and "Car.as" not in masked
+    assert unmask(masked, table) == text
