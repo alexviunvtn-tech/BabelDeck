@@ -5,3 +5,4 @@ __pycache__/
 .probe/
 .venv-convert/
 *.egg-info/
+tools/.build/
