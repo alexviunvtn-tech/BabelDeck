@@ -48,6 +48,7 @@ class MainWindow(QMainWindow):
         self.search_view = SearchView(store, theme)
         self.search_view.thread_requested.connect(self.open_thread)
         self.search_view.project_requested.connect(self.sidebar.select_project)
+        self.search_view.chat_requested.connect(self.sidebar.select_chat)
         self.center.addWidget(self.search_view)
         self.thread_area = QSplitter()
         self.thread_area.setObjectName("ThreadArea")

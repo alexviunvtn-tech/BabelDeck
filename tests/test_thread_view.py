@@ -139,5 +139,26 @@ def test_chips_rendered_in_thread(qtbot, tmp_path, monkeypatch):
     assert (thumb.width(), thumb.height()) == (160, 80)
     opened = []
     monkeypatch.setattr(composer.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    qtbot.mouseClick(chips[0], Qt.LeftButton)
     qtbot.mouseClick(chips[1], Qt.LeftButton)
-    assert [Path(p) for p in opened] == [tmp_path / "Source" / "Car.as"]  # opened only on Master's click
+    # the image opens; a .as file could be anything: its folder opens instead, it is never run
+    assert [Path(p) for p in opened] == [img, tmp_path / "Source"]
+
+
+def test_chip_click_never_runs_a_file(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget
+
+    from agent_panel.store import Attachment
+    from agent_panel.ui import composer
+    names = ["fix.py", "run.bat", "setup.exe", "a.lnk", "x.vbs", "notes.md", "spec.pdf", "log.TXT"]
+    files = {1: [Attachment(i, 1, f"in/{n}", n, "file", 1, None) for i, n in enumerate(names)]}
+    v = ThreadView(load_theme("default"), tmp_path, lambda mid: files.get(mid, []))
+    qtbot.addWidget(v)
+    v.append(msg(1, "user", ru="смотри", en="look"))
+    opened = []
+    monkeypatch.setattr(composer.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    for chip in v.bubble(1).findChildren(QWidget, "AttachmentChip"):
+        qtbot.mouseClick(chip, Qt.LeftButton)
+    folder = tmp_path / "in"
+    assert [Path(p) for p in opened] == [folder] * 5 + [folder / "notes.md", folder / "spec.pdf", folder / "log.TXT"]

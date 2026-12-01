@@ -42,7 +42,8 @@ class ThreadController(QObject):
         self._brief = brief or (lambda: (None, True))  # the project's
         self._chat_brief = chat_brief or (lambda: (None, True))
         self._closed = False
-        self._waiting_brief: list[tuple[str, list]] = []  # (body_en, context); the first one gets the brief
+        # (message id, body_en, context, file paths); the first one gets the briefs
+        self._waiting_brief: list[tuple[int, str, list, list[str]]] = []
         self._brief_timer = QTimer(self, singleShot=True)
         self._brief_timer.timeout.connect(self._brief_timeout)
         self.thread, self.chat, self.project = thread, chat, project
@@ -140,16 +141,16 @@ class ThreadController(QObject):
         context = [(n, AGENT_LABELS[self._store.thread(n).agent], thread_summary_en(self._store, n)) for n in refs]
         paths = [f[0] for f in files]
         if self._waiting_brief:  # an earlier order still waits for the brief: keep the messages in order
-            self._waiting_brief.append((body_en, context, paths))
+            self._waiting_brief.append((m.id, body_en, context, paths))
             return
         if not first:
-            self._dispatch(build_prompt(body_en, None, None, context, paths))
+            self._dispatch(build_prompt(body_en, None, None, context, paths), m.id)
             return
         (brief, ready), (chat_brief, chat_ready) = self._brief(), self._chat_brief()
         if ready and chat_ready:
-            self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief))
+            self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief), m.id)
             return
-        self._waiting_brief.append((body_en, context, paths))
+        self._waiting_brief.append((m.id, body_en, context, paths))
         self._add("notice", "Waiting for brief translation…")
         self._set_status("working")
         self._brief_timer.start(self.brief_wait_ms)
@@ -170,11 +171,11 @@ class ThreadController(QObject):
 
     def _flush_brief(self, brief: str | None, chat_brief: str | None) -> None:
         self._brief_timer.stop()
-        (body_en, context, paths), *rest = self._waiting_brief
+        (message_id, body_en, context, paths), *rest = self._waiting_brief
         self._waiting_brief = []
-        self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief))
-        for body, ctx, files in rest:
-            self._dispatch(build_prompt(body, None, None, ctx, files))
+        self._dispatch(self._with_brief(body_en, context, paths, brief, chat_brief), message_id)
+        for mid, body, ctx, files in rest:
+            self._dispatch(build_prompt(body, None, None, ctx, files), mid)
 
     def _with_brief(self, body_en: str, context: list, paths: list[str], brief: str | None,
                     chat_brief: str | None) -> str:
@@ -196,7 +197,11 @@ class ThreadController(QObject):
         order = parse_order(text_ru)  # the composer already ran validate()
         self.send_order(strip_mention(text_en) if order.agent else text_en, order.body, order.refs, files)
 
-    def _dispatch(self, prompt_en: str) -> None:
+    def _dispatch(self, prompt_en: str, message_id: int | None = None) -> None:
+        """message_id: Master's message this prompt carries; it keeps the full prompt for Show original."""
+        if message_id is not None and self._store.message(message_id).text_en != prompt_en:
+            self._store.update_message(message_id, text_en=prompt_en)
+            self.view.update_message(self._store.message(message_id))
         if self._session is None:
             sid = self._store.thread(self.thread.id).agent_session_id
             self._session = self._factory(self.thread.id, self.project.path, sid)

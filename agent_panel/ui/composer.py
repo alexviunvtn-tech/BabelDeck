@@ -18,6 +18,9 @@ from .theme import Theme
 Mode = Literal["edit_ru", "translating", "review_en"]
 FileRef = tuple[str, str, str]  # (path relative to the project, original name, "image" | "file")
 ONLY_FILES = "(see attached files)"  # the order when Master sends files without text
+# a click opens only these with their usual program; anything else (.py, .bat, .exe, .lnk…) shows its folder:
+# opening a script or a program would run it
+SAFE_TO_OPEN = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".txt", ".md", ".log", ".pdf", ".json", ".csv"}
 
 
 class AttachmentChip(QFrame):
@@ -59,7 +62,8 @@ class AttachmentChip(QFrame):
 
     def mouseReleaseEvent(self, event) -> None:
         if self._opens and event.button() == Qt.LeftButton:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._path)))
+            target = self._path if self._path.suffix.lower() in SAFE_TO_OPEN else self._path.parent
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
         super().mouseReleaseEvent(event)
 
 
@@ -193,7 +197,9 @@ class Composer(QWidget):
         """Local files and images become attachments, when this composer has a project to copy them into."""
         if self._project_root is None:
             return False
-        return mime.hasImage() or (mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()))
+        # Excel and other Office apps put a picture next to copied text: then the text is what Master pastes
+        files = mime.hasUrls() and any(u.isLocalFile() for u in mime.urls())
+        return files or (mime.hasImage() and not mime.hasText())
 
     def attach_mime(self, mime) -> None:
         if mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()):

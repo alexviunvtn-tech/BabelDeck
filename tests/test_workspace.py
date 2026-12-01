@@ -90,7 +90,8 @@ def test_first_prompt_has_brief_and_refs(env, qtbot):
     first = sessions[0].sent[0]
     assert first.startswith("Project brief:\n[en]Цели: машина\n\n") and f"Context from thread #{old.id} (Antigravity):\nWheel is in Car.cpp" in first
     assert first.endswith(f"Task:\nfix, see #{old.id}")
-    assert [m.text_en for m in store.messages(chat.id) if m.role == "user"] == [f"fix, see #{old.id}"]
+    [user] = [m for m in store.messages(chat.id) if m.role == "user"]
+    assert (user.text_ru, user.text_en) == (f"почини, см. #{old.id}", first)  # Show original: what the agent got
     qtbot.waitUntil(lambda: task_status(store, chat.id) == "needs_review", timeout=3000)
     ws.controller(chat.id).send_order("more", "ещё", ())
     assert sessions[0].sent[1] == "more"
@@ -474,8 +475,11 @@ def test_first_prompt_has_both_briefs(benv, qtbot):
     qtbot.waitUntil(lambda: ws.brief_state("chat", chat.id) == "translated", timeout=3000)
     ws.post(chat.id, "@claude go", "@claude иди")
     assert sessions[0].sent == ["Project brief:\n[en]цели\n\nChat brief (Phase 1):\n[en]коробка\n\nTask:\ngo"]
-    ws.controller(store.threads(chat.id)[0].id).send_order("more", "ещё", ())
+    [t] = store.threads(chat.id)
+    ws.controller(t.id).send_order("more", "ещё", ())
     assert sessions[0].sent[1] == "more"  # briefs go only into the first message
+    first, second = [m for m in store.messages(t.id) if m.role == "user"]
+    assert (first.text_en, second.text_en) == (sessions[0].sent[0], "more")  # Show original shows both briefs
 
 
 def test_waits_for_both_briefs(benv, qtbot):
@@ -491,6 +495,8 @@ def test_waits_for_both_briefs(benv, qtbot):
     assert any(m.text_en == "Waiting for brief translation…" for m in store.messages(t.id))
     qtbot.waitUntil(lambda: bool(sessions) and bool(sessions[0].sent), timeout=3000)
     assert sessions[0].sent[0] == "Project brief:\n[en]цели\n\nChat brief (Phase 1):\n[en]коробка\n\nTask:\ngo"
+    qtbot.waitUntil(lambda: [m.text_en for m in store.messages(t.id) if m.role == "user"] == [sessions[0].sent[0]],
+                    timeout=1000)  # the message shows the prompt once the waiting is over
 
 
 def test_both_briefs_go_in_russian_after_timeout(benv, qtbot, monkeypatch):

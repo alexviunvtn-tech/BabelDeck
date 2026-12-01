@@ -46,13 +46,25 @@ def test_click_message_opens_thread(env, qtbot):
 def test_click_brief_opens_project(env, qtbot):
     view, store, ch, chat = env
     store.set_project_brief(ch.project_id, "Цели: гонки")
-    store.add_feed(ch.id, "note", text_ru="заметка про гонки")
     view.run("гонки")
-    assert len(results(view)) == 2
+    [r] = results(view)
+    with qtbot.waitSignal(view.project_requested, timeout=1000) as sig:
+        qtbot.mouseClick(r, Qt.LeftButton)
+    assert sig.args == [ch.project_id]
+
+
+def test_click_note_or_chat_brief_opens_its_chat(env, qtbot):
+    view, store, ch, chat = env
+    phase = store.add_chat(ch.project_id, "Phase 1")
+    store.add_feed(phase.id, "note", text_ru="заметка про гонки")
+    store.set_chat_brief(phase.id, "гонки в фазе 1")
+    store.add_task(phase.id, "гонки: задача")
+    view.run("гонки")
+    assert len(results(view)) == 3
     for r in results(view):
-        with qtbot.waitSignal(view.project_requested, timeout=1000) as sig:
+        with qtbot.waitSignal(view.chat_requested, timeout=1000) as sig:
             qtbot.mouseClick(r, Qt.LeftButton)
-        assert sig.args == [ch.project_id]
+        assert sig.args == [phase.id]
 
 
 def test_no_results_message(env):

@@ -118,6 +118,7 @@ def test_copy_must_stay_inside_project(root, outside):
     src.write_bytes(b"x")
     with pytest.raises(AttachError):
         prepare(root, src, NOW)
+    assert not (outside / "attachments").exists()  # nothing is created outside the project, not even a folder
 
 
 def test_clipboard_png_saved(root, qapp):
@@ -137,3 +138,11 @@ def test_missing_project_folder_not_created(tmp_path, outside):
     with pytest.raises(AttachError, match=r"^The project folder is missing: "):
         prepare(gone, src, NOW)
     assert not gone.exists()
+
+
+def test_unwritable_project_gives_hint(root, qapp, monkeypatch):
+    def refuse(*a, **kw):
+        raise PermissionError("read-only")
+    monkeypatch.setattr(attachments.Path, "mkdir", refuse)
+    with pytest.raises(AttachError, match=r"^Can't write to the project folder\.$"):
+        save_clipboard_image(root, QImage(2, 2, QImage.Format_RGB32), NOW)

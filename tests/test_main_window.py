@@ -170,6 +170,10 @@ def test_search_from_sidebar(env, qtbot):
     view.project_requested.emit(ch.project_id)
     assert isinstance(w.center.currentWidget(), ChatFeedView)
     assert w.sidebar.current_project() == ch.project_id
+    phase = ws.add_chat(ch.project_id, "Phase 1")
+    w.sidebar.reload(store)
+    view.chat_requested.emit(phase.id)
+    assert w.sidebar.current_chat() == phase.id and w.center.currentWidget() is w.feed_view(phase.id)
 
 
 class _Accept:

@@ -190,6 +190,18 @@ def test_paste_image_creates_png_chip(drop):
     assert QImage(str(root / rel)).width() == 8
 
 
+def test_office_paste_with_text_and_image_stays_text(drop):
+    c, root, *_ = drop
+    image = QImage(8, 8, QImage.Format_RGB32)
+    image.fill(QColor(1, 2, 3))
+    mime = QMimeData()
+    mime.setText("A1\tB1")
+    mime.setImageData(image)
+    c.edit.insertFromMimeData(mime)
+    assert c.edit.toPlainText() == "A1\tB1" and c.files() == []
+    assert not (root / ".babeldeck").exists()
+
+
 def test_plain_text_paste_still_works(drop):
     c, *_ = drop
     mime = QMimeData()

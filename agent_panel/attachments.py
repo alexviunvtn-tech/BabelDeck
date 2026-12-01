@@ -35,9 +35,12 @@ def _new_file(project_root: Path, name: str, now: datetime):
         raise AttachError(f"The project folder is missing: {project_root}")
     root = project_root.resolve()
     folder = project_root / ATTACH_DIR
-    folder.mkdir(parents=True, exist_ok=True)
     if not folder.resolve().is_relative_to(root):  # e.g. .babeldeck is a link that leads out of the project
         raise AttachError("The attachments folder is outside the project.")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise AttachError("Can't write to the project folder.") from None
     stem, suffix = Path(safe_name(name)).stem, Path(safe_name(name)).suffix
     base = f"{now:%Y%m%d-%H%M%S}_{stem}"
     for n in range(1, 10_000):
@@ -46,6 +49,8 @@ def _new_file(project_root: Path, name: str, now: datetime):
             return path, open(path, "xb")  # "x": fails instead of overwriting
         except FileExistsError:
             continue
+        except OSError:
+            raise AttachError("Can't write to the project folder.") from None
     raise AttachError(f"Too many files named {name}.")
 
 

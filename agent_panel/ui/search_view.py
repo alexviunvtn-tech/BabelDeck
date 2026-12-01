@@ -32,6 +32,7 @@ class _Result(QFrame):
 class SearchView(QWidget):
     thread_requested = Signal(int)  # thread_id
     project_requested = Signal(int)  # project_id
+    chat_requested = Signal(int)  # chat_id
 
     def __init__(self, store: Store, theme: Theme):
         super().__init__()
@@ -90,6 +91,8 @@ class SearchView(QWidget):
         lay.addLayout(text, 1)
         if hit.thread_id is not None and hit.kind != "brief":
             row.activated.connect(lambda c=hit.thread_id: self.thread_requested.emit(c))
+        elif hit.chat_id is not None:
+            row.activated.connect(lambda c=hit.chat_id: self.chat_requested.emit(c))
         else:
             row.activated.connect(lambda c=hit.project_id: self.project_requested.emit(c))
         return row
