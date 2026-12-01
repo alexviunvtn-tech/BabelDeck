@@ -256,3 +256,14 @@ def test_import_menu_and_finish_opens_first_thread(env, qtbot, monkeypatch):
     ws.last_imported = [t.id]
     ws.import_finished.emit(1, [])
     assert reloads and w.pane(t.id) is not None
+
+
+def test_move_to_new_chat_shows_it_in_sidebar(env, monkeypatch):
+    w, store, ws, ch, chats = env
+    w.open_thread(chats[0].id)
+    pane = w.pane(chats[0].id)
+    monkeypatch.setattr(pane, "ask_move", lambda: "Phase 9")
+    pane._move()
+    phase = next(c for c in store.chats(ch.project_id) if c.title == "Phase 9")
+    assert store.thread(chats[0].id).chat_id == phase.id
+    assert phase.id in w.sidebar.chat_ids(ch.project_id)

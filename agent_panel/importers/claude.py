@@ -25,23 +25,21 @@ def _parse(path: Path) -> tuple[list[ImportedMessage], int, str, str]:
         for line in f:
             if not line.strip():
                 continue
-            try:
+            try:  # valid JSON of an unexpected shape counts as a bad line too
                 d = json.loads(line)
-            except ValueError:
+                kind = d.get("type")
+                if kind == "ai-title":
+                    title = d.get("aiTitle") or title
+                elif kind == "summary" and not title:
+                    title = d.get("summary") or ""
+                if kind not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
+                    continue
+                new = _messages(kind, (d.get("message") or {}).get("content"), d.get("timestamp") or "")
+            except (ValueError, AttributeError, TypeError):
                 bad += 1
                 continue
-            if not isinstance(d, dict):
-                bad += 1
-                continue
-            kind = d.get("type")
-            if kind == "ai-title":
-                title = d.get("aiTitle") or title
-            elif kind == "summary" and not title:
-                title = d.get("summary") or ""
-            if kind not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
-                continue
-            cwd = d.get("cwd") or cwd
-            messages += _messages(kind, (d.get("message") or {}).get("content"), d.get("timestamp") or "")
+            messages += new
+            cwd = cwd or d.get("cwd") or ""  # the first one: the agent may cd later, the session stays filed there
     return messages, bad, title, cwd
 
 
@@ -55,7 +53,7 @@ def _messages(kind: str, content, at: str) -> list[ImportedMessage]:
     for block in content:
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "text" and block.get("text", "").strip():
+        if block.get("type") == "text" and (block.get("text") or "").strip():
             texts.append(block["text"])
         elif block.get("type") == "image":
             texts.append("[image]")
@@ -76,7 +74,7 @@ def find_claude(roots: list[Path], now: datetime) -> list[FoundSession]:
             try:
                 messages, _, title, cwd = _parse(path)
                 updated = datetime.fromtimestamp(path.stat().st_mtime)
-            except OSError:
+            except Exception:  # one unreadable file must not hide the others
                 continue
             if not messages or not cwd:
                 continue

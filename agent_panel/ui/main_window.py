@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         workspace.thread_opened.connect(self.open_thread)
         workspace.thread_status.connect(self.sidebar.set_thread_status)
         workspace.import_finished.connect(self._on_imported)
+        workspace.chat_added.connect(lambda _id: self.sidebar.reload(self.store))
         self.sidebar.reload(store)
         if self.sidebar.current_chat() is not None:  # the last chat of the previous session
             self.show_chat(self.sidebar.current_chat())

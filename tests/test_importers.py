@@ -116,3 +116,29 @@ def test_importers_open_read_only(tmp_path, monkeypatch):
 def test_claude_skips_sessions_without_messages(tmp_path):
     root = install(tmp_path, [l for l in fixture_lines() if '"type": "ai-title"' in l])
     assert find_claude([root], datetime.now()) == []
+
+
+def test_claude_folder_is_the_first_cwd(tmp_path):
+    base = json.loads(next(l for l in fixture_lines() if '"type": "user"' in l))
+    later = json.dumps({**base, "cwd": r"E:\Slack\.probe\Source", "message": {"role": "user", "content": "go on"}})
+    assert one(install(tmp_path, fixture_lines() + [later])).folder == Path(r"E:\Slack\.probe")  # the agent ran cd
+
+
+def test_claude_odd_lines_counted_as_bad(tmp_path):
+    base = json.loads(next(l for l in fixture_lines() if '"type": "user"' in l))
+    odd = [json.dumps({**base, "message": "hello"}),
+           json.dumps({**base, "message": {"role": "user", "content": [{"type": "text", "text": None}]}}),
+           json.dumps(["a list"])]
+    s = one(install(tmp_path, fixture_lines() + odd))
+    messages, note = read_claude(s)
+    assert len(messages) == 7 and note == BROKEN
+
+
+def test_claude_one_bad_file_does_not_hide_others(tmp_path, monkeypatch):
+    root = install(tmp_path)
+    (root / "projects" / "E--Other").mkdir()
+    (root / "projects" / "E--Other" / "x.jsonl").write_text("{}", encoding="utf-8")
+    import agent_panel.importers.claude as claude
+    real = claude._parse
+    monkeypatch.setattr(claude, "_parse", lambda p: (_ for _ in ()).throw(ValueError("odd")) if p.stem == "x" else real(p))
+    assert [s.session_id for s in find_claude([root], datetime.now())] == [SID]

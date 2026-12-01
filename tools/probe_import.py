@@ -5,8 +5,8 @@ Usage:  python tools/probe_import.py claude    -> (a) 3-turn SDK session in .pro
         python tools/probe_import.py desktop   -> (d) resume via SDK a Code-tab session made on the .probe folder
         python tools/probe_import.py agy       -> (e)(f)(g) Antigravity conversation files, (h) continue an IDE
                                                    conversation with agy --conversation
-Raw output goes to E:\\Slack\\.probe\\import (git-ignored). Fixtures (from .probe sessions only) go to
-tests/fixtures/import/. A summary is printed at the end: paste it to Claude. Manual steps are printed too.
+Raw output goes to E:\\Slack\\.probe\\import (git-ignored). Raw fixture copies (from .probe sessions only) go to
+.probe/import/fixtures; trim them before copying to tests/fixtures/import/. A summary is printed at the end: paste it to Claude. Manual steps are printed too.
 """
 import asyncio
 import json
@@ -18,10 +18,11 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from probe_agents import FIX, PROBE, find_agy, to_json
+from probe_agents import PROBE, find_agy, to_json
 
 OUT = PROBE / "import"
-FIX_IMPORT = FIX / "import"
+# raw copies hold account ids and prompts: trim them before they go to tests/fixtures/import
+FIX_IMPORT = OUT / "fixtures"
 summary: list[str] = []
 WORD_DESKTOP, WORD_AGY = "plum", "papaya"
 

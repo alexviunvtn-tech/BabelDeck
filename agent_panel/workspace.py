@@ -51,6 +51,7 @@ class Workspace(QObject):
     brief_changed = Signal(str, int)  # owner ("project" | "chat") and its id: the brief or its state changed
     thread_status = Signal(int, int, str)  # thread_id, chat_id, idle | working | needs_permission | new
     import_progress = Signal(int, int)  # sessions done, total
+    chat_added = Signal(int)  # a chat made outside MainWindow.new_chat (Move to chat… → New chat…)
     import_finished = Signal(int, list)  # threads imported, problems (one line each); ids in last_imported
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
@@ -99,7 +100,9 @@ class Workspace(QObject):
         return project, self._store.add_chat(project.id, first_chat)
 
     def add_chat(self, project_id: int, title: str) -> Chat:
-        return self._store.add_chat(project_id, title)
+        chat = self._store.add_chat(project_id, title)
+        self.chat_added.emit(chat.id)
+        return chat
 
     def import_sessions(self, plan: list[ImportItem]) -> None:
         """Import sessions in the background: projects and chats are made as needed, each session's history is read
