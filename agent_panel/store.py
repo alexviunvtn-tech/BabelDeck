@@ -220,7 +220,7 @@ class SearchHit:
 _CYRILLIC = re.compile("[\u0400-\u04FF]")
 
 
-def _norm_path(path) -> str:
+def norm_path(path) -> str:
     return os.path.normcase(str(Path(path).resolve()))
 
 
@@ -355,8 +355,8 @@ class Store:
 
     def project_by_path(self, path: Path) -> Project | None:
         """The live project of this folder: same path after resolve(), case and slashes ignored."""
-        want = _norm_path(path)
-        return next((p for p in self.projects() if _norm_path(p.path) == want), None)
+        want = norm_path(path)
+        return next((p for p in self.projects() if norm_path(p.path) == want), None)
 
     def project_of_chat(self, chat_id: int) -> Project:
         [row] = self._q(f"SELECT {_PROJECT_COLS} FROM projects WHERE id = "

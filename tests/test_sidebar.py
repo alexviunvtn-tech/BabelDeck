@@ -90,11 +90,12 @@ def test_menus_emit_actions(qtbot, bar, store):
     game = store.projects()[0]
     design, phase = store.chats(game.id)
     menu = actions(bar.project_menu(game.id))
-    assert list(menu) == ["New chat", "Project brief…", "Rename…", "Archive", "Delete…"]
+    assert list(menu) == ["New chat", "Import sessions…", "Project brief…", "Rename…", "Archive", "Delete…"]
     with qtbot.waitSignal(bar.add_chat_requested, timeout=1000) as sig:
         menu["New chat"].trigger()
     assert sig.args == [game.id]
-    for text, action in (("Project brief…", "brief"), ("Rename…", "rename"), ("Archive", "archive"),
+    for text, action in (("Import sessions…", "import"), ("Project brief…", "brief"), ("Rename…", "rename"),
+                         ("Archive", "archive"),
                          ("Delete…", "delete")):
         with qtbot.waitSignal(bar.project_action, timeout=1000) as sig:
             menu[text].trigger()

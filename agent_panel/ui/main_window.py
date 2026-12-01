@@ -12,6 +12,7 @@ from .activity_view import ActivityView
 from .brief_editor import BriefEditor
 from .chat_feed_view import ChatFeedView
 from .dialogs import NewChatDialog, NewProjectDialog, SettingsDialog, confirm_delete
+from .import_dialog import ImportDialog
 from .search_view import SearchView
 from .sidebar import Sidebar
 from .tasks_panel import TasksPanel
@@ -68,7 +69,10 @@ class MainWindow(QMainWindow):
         new_project.triggered.connect(self.new_project)
         settings = QAction("Settings", self)
         settings.triggered.connect(self.open_settings)
+        import_sessions = QAction("Import sessions…", self)
+        import_sessions.triggered.connect(lambda: self.open_import(None))
         file_menu.addAction(new_project)
+        file_menu.addAction(import_sessions)
         file_menu.addAction(settings)
         QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.reload_theme)
 
@@ -82,6 +86,7 @@ class MainWindow(QMainWindow):
         self.sidebar.chat_action.connect(self.chat_action)
         workspace.thread_opened.connect(self.open_thread)
         workspace.thread_status.connect(self.sidebar.set_thread_status)
+        workspace.import_finished.connect(self._on_imported)
         self.sidebar.reload(store)
         if self.sidebar.current_chat() is not None:  # the last chat of the previous session
             self.show_chat(self.sidebar.current_chat())
@@ -120,6 +125,18 @@ class MainWindow(QMainWindow):
             panel.thread_requested.connect(self.open_thread)
             return panel
         self._open_dialog(("tasks", chat_id), make)
+
+    def open_import(self, project_id: int | None) -> None:
+        """File → Import sessions… (all folders) or the project menu (that project's folder only)."""
+        self._open_dialog(("import", project_id or 0),
+                          lambda: ImportDialog(self.store, self.workspace, self.theme, project_id, self))
+
+    def _on_imported(self, imported: int, _problems: list) -> None:
+        self.sidebar.reload(self.store)
+        self.workspace.activity_changed.emit()
+        first = next((t for t in self.workspace.last_imported if self.store.thread_exists(t)), None)
+        if imported and first is not None:
+            self.open_thread(first)
 
     def _open_dialog(self, key: tuple[str, int], make) -> None:
         dialog = self._dialogs.get(key)
@@ -198,6 +215,9 @@ class MainWindow(QMainWindow):
 
     def project_action(self, project_id: int, action: str) -> None:
         project = self.store.project(project_id)
+        if action == "import":
+            self.open_import(project_id)
+            return
         if action == "brief":
             self.open_brief("project", project_id)
             return

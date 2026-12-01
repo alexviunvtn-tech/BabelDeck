@@ -237,3 +237,22 @@ def test_chat_actions_from_sidebar(env, monkeypatch):
     w.sidebar.chat_action.emit(phase.id, "delete")
     assert not store.chat_exists(phase.id) and asked[0].startswith("Delete chat # Phase 2?")
     assert asked[0].endswith("Files in .babeldeck\\attachments are kept.")
+
+
+def test_import_menu_and_finish_opens_first_thread(env, qtbot, monkeypatch):
+    w, store, ws, ch, chats = env
+    from agent_panel.ui import import_dialog
+    opened = []
+    monkeypatch.setattr(import_dialog, "find_sessions", lambda sources, now: [])
+    file_menu = w.menuBar().actions()[0].menu()
+    action = next(a for a in file_menu.actions() if a.text() == "Import sessions…")
+    action.trigger()
+    assert any(isinstance(d, import_dialog.ImportDialog) for d in w._dialogs.values())
+    w.project_action(ch.project_id, "import")
+    assert ("import", ch.project_id) in w._dialogs
+    t = store.add_imported_thread(store.add_chat(ch.project_id, "Imported").id, "old", "claude", "s1", [], None)
+    reloads = []
+    monkeypatch.setattr(w.sidebar, "reload", lambda s: reloads.append(s))
+    ws.last_imported = [t.id]
+    ws.import_finished.emit(1, [])
+    assert reloads and w.pane(t.id) is not None

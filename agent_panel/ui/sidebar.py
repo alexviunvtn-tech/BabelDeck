@@ -215,6 +215,7 @@ class Sidebar(QWidget):
         menu = QMenu(self)
         menu.addAction(self._theme.icon("add_chat"), "New chat").triggered.connect(
             lambda: self.add_chat_requested.emit(project_id))
+        menu.addAction("Import sessions…").triggered.connect(lambda: self.project_action.emit(project_id, "import"))
         self._fill_menu(menu, "Project brief…", self._is_archived(_PROJECT, project_id),
                         lambda action: self.project_action.emit(project_id, action))
         return menu

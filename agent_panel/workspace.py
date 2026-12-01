@@ -1,4 +1,6 @@
 """Coordinator of a project's team: thread controllers, task rules, Activity and notifications."""
+import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime, timezone
@@ -9,6 +11,7 @@ from PySide6.QtCore import QObject, Signal
 from agent_panel.agents.models import AGY_CATALOG, AgyModel, Choice, default_choice
 from agent_panel.app import (ATTACH_NOTICE, SessionFactory, ThreadController,
                              session_factory as default_session_factory)
+from agent_panel.importers import FoundSession, read_session
 from agent_panel.orders import HANDOFF_TASK, OrderError, check_refs, parse_order, strip_mention
 from agent_panel.store import Agent, Chat, Project, Store, Thread
 from agent_panel.terminal import open_in_terminal, terminal_command
@@ -18,6 +21,13 @@ from agent_panel.ui.theme import Theme
 
 SUMMARY_CHARS = 300
 BriefOwner = Literal["project", "chat"]
+
+
+@dataclass(frozen=True)
+class ImportItem:
+    session: FoundSession
+    project_name: str  # used when the folder has no project yet
+    chat: int | str  # an existing chat's id, or the title of a chat to make (or find) in the target project
 
 
 @dataclass(frozen=True)
@@ -40,6 +50,8 @@ class Workspace(QObject):
     notify = Signal(str, str, int)  # title, body, thread_id
     brief_changed = Signal(str, int)  # owner ("project" | "chat") and its id: the brief or its state changed
     thread_status = Signal(int, int, str)  # thread_id, chat_id, idle | working | needs_permission | new
+    import_progress = Signal(int, int)  # sessions done, total
+    import_finished = Signal(int, list)  # threads imported, problems (one line each); ids in last_imported
 
     def __init__(self, store: Store, worker: TranslationWorker, theme: Theme,
                  session_factory: Callable[[Thread, Store], SessionFactory] = default_session_factory,
@@ -54,6 +66,8 @@ class Workspace(QObject):
         self._brief_jobs: dict[tuple[str, int], str] = {}  # (owner, id) -> Russian brief being translated now
         self._brief_failed: dict[tuple[str, int], str] = {}  # (owner, id) -> Russian brief whose translation failed
         self._n = 0
+        self.read_session = read_session  # tests put a fake here
+        self.last_imported: list[int] = []  # thread ids of the last finished import, in plan order
         worker.done.connect(self._on_translated)
         worker.failed.connect(self._on_translation_failed)
 
@@ -86,6 +100,46 @@ class Workspace(QObject):
 
     def add_chat(self, project_id: int, title: str) -> Chat:
         return self._store.add_chat(project_id, title)
+
+    def import_sessions(self, plan: list[ImportItem]) -> None:
+        """Import sessions in the background: projects and chats are made as needed, each session's history is read
+        and stored with its thread in one transaction. import_progress / import_finished report back."""
+        threading.Thread(target=self._import, args=(list(plan),), daemon=True, name="import-sessions").start()
+
+    def _import(self, plan: list[ImportItem]) -> None:
+        problems: list[str] = []
+        done: list[int] = []
+        made: dict[tuple[int, str], int] = {}  # (project id, chat title casefolded) -> chat id, made in this run
+        for n, item in enumerate(plan, 1):
+            s = item.session
+            try:
+                chat_id = self._import_chat(item, made)
+                messages, note = self.read_session(s)
+                thread = self._store.add_imported_thread(chat_id, s.title or s.session_id[:8], s.agent, s.session_id,
+                                                         messages, note)
+                done.append(thread.id)
+            except sqlite3.IntegrityError:
+                problems.append(f"{s.title}: already in BabelDeck")
+            except Exception as e:  # one bad session must not stop the rest
+                problems.append(f"{s.title}: {e}")
+            self.import_progress.emit(n, len(plan))
+        self.last_imported = done
+        self.import_finished.emit(len(done), problems)
+
+    def _import_chat(self, item: ImportItem, made: dict[tuple[int, str], int]) -> int:
+        if isinstance(item.chat, int):
+            return item.chat
+        key_title = item.chat.casefold()
+        project = self._store.project_by_path(item.session.folder)
+        if project is None:
+            project, chat = self.add_project(item.project_name or item.session.folder.name, item.session.folder,
+                                             first_chat=item.chat)
+            made[(project.id, key_title)] = chat.id
+        key = (project.id, key_title)
+        if key not in made:  # a chat of that title already there ("Imported" from an earlier import) is reused
+            same = next((c for c in self._store.chats(project.id) if c.title.casefold() == key_title), None)
+            made[key] = same.id if same else self._store.add_chat(project.id, item.chat).id
+        return made[key]
 
     def move_thread(self, thread_id: int, chat_id: int) -> None:
         """The thread, its task and its feed rows go to another chat of the same project. A running turn goes on:
