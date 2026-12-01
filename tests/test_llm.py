@@ -86,3 +86,14 @@ def test_whole_line_in_one_call(stub, tmp_path):
     tr = LlamaTranslator(tmp_path / "m.gguf", "hymt2")
     translate_text(tr, "Done. I renamed the file. Nothing was pushed.", "en", "ru")
     assert len(stub.made[0].calls) == 1
+
+
+def test_llama_runtime_allows_second_openmp(monkeypatch, tmp_path):
+    # ctranslate2 brings libiomp5md.dll, llama.cpp brings libomp.dll: without this the second one aborts the app
+    import sys
+    import types
+    monkeypatch.delenv("KMP_DUPLICATE_LIB_OK", raising=False)
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=StubLlama))
+    assert llm._llama_class(tmp_path) is StubLlama
+    import os
+    assert os.environ["KMP_DUPLICATE_LIB_OK"] == "TRUE"

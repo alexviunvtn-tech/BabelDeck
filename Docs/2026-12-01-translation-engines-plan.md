@@ -128,8 +128,8 @@ class RoutedTranslator:
 
 - [x] **Step 1: Тесты:** `test_manifest_merge_keeps_other_engines` (функция слияния вынесена в `tools/convert_models.py` как `merge_manifest(old, engine_files)` и импортируется в тест); `test_verify_engine_only_checks_its_files` (испорченный файл tc-big не роняет проверку opus); `test_installed_engines_skips_llama_without_package` (`monkeypatch` подменяет импорт `llama_cpp` на ошибку).
 - [x] **Step 2–4: FAIL → реализовать → PASS.**
-- [ ] **Step 5: [Windows]** По очереди: `--engine tcbig`, `--engine tgemma4b`, `--engine hymt2` (только модели, прошедшие Task 0). Ожидается: `models\manifest.json` содержит все движки, и `python -c "from agent_panel.translate.engine import installed_engines; from agent_panel.paths import MODELS_DIR; print(installed_engines(MODELS_DIR))"` печатает их все.
-- [ ] **Step 6: Commit** `feat(translate): per-engine models, conversion and integrity`.
+- [x] **Step 5: [Windows]** По очереди: `--engine tcbig`, `--engine tgemma4b`, `--engine hymt2` (только модели, прошедшие Task 0). Ожидается: `models\manifest.json` содержит все движки, и `python -c "from agent_panel.translate.engine import installed_engines; from agent_panel.paths import MODELS_DIR; print(installed_engines(MODELS_DIR))"` печатает их все.
+- [x] **Step 6: Commit** `feat(translate): per-engine models, conversion and integrity`.
 
 ### Task 3: LLM-движок
 
@@ -178,9 +178,9 @@ def clean_llm_output(raw: str, source: str) -> str
   3. время загрузки каждой модели отдельной строкой.
 - Без оценок «лучше/хуже» от скрипта: качество оценивает Master.
 
-- [ ] **Step 1: Тест** `test_compare_report_shape` (с FakeTranslator вместо движков через внедрение зависимостей: таблица на каждое направление, столбец на движок, строки сводки).
-- [ ] **Step 2–4: FAIL → реализовать → PASS.**
-- [ ] **Step 5: [Windows]** Прогнать на всех установленных движках.
+- [x] **Step 1: Тест** `test_compare_report_shape` (с FakeTranslator вместо движков через внедрение зависимостей: таблица на каждое направление, столбец на движок, строки сводки).
+- [x] **Step 2–4: FAIL → реализовать → PASS.**
+- [x] **Step 5: [Windows]** Прогнать на всех установленных движках.
 - [ ] **Step 6: ВОРОТА — Master читает `Docs/translation-compare.md`** и называет движок по умолчанию для **ru → en** и для **en → ru**. Его выбор записывается в `Docs/translation-compare.md` (раздел «Решение Master») и используется в Task 5 как `DEFAULT_ROUTES`.
 - [ ] **Step 7: Commit** `docs: translation engines comparison`.
 

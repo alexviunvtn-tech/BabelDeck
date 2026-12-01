@@ -21,6 +21,9 @@ _lock = threading.Lock()
 
 def _llama_class(runtime: Path):
     """llama_cpp.Llama bound to the official llama.cpp DLLs in `runtime`: the wheel's own crash on AVX2-only CPUs."""
+    # ctranslate2 loads Intel's libiomp5md.dll, llama.cpp loads LLVM's libomp.dll; the second OpenMP aborts the
+    # process unless allowed. Safe enough here: the worker runs one translation at a time (Master's decision).
+    os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
     with _lock:
         if "llama_cpp" not in sys.modules:
             os.environ["LLAMA_CPP_LIB_PATH"] = str(runtime)

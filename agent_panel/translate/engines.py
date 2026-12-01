@@ -1,8 +1,9 @@
 """Translation engines: registry and per-direction routing."""
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
-from .engine import Granularity, Lang, Translator
+from .engine import CT2Translator, Granularity, Lang, Translator
 
 
 @dataclass(frozen=True)
@@ -38,3 +39,15 @@ class RoutedTranslator:
 
     def granularity(self, src: Lang, dst: Lang) -> Granularity:
         return getattr(self.routes[(src, dst)], "granularity", "sentence")
+
+
+def engine_translators(engine_id: str, models_dir: Path) -> dict[tuple[Lang, Lang], Translator]:
+    """Lazy translators of one engine for both directions; an LLM engine shares one model for both."""
+    spec = ENGINES[engine_id]
+    if spec.kind == "ct2":
+        return {pair: CT2Translator(models_dir / d, spec.target_token.get(pair)) for pair, d in spec.dirs.items()}
+    from .llm import LlamaTranslator
+
+    shared: dict[str, LlamaTranslator] = {}
+    style = "translategemma" if engine_id == "tgemma4b" else "hymt2"
+    return {pair: shared.setdefault(f, LlamaTranslator(models_dir / f, style)) for pair, f in spec.dirs.items()}
