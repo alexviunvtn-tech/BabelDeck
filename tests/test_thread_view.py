@@ -87,8 +87,8 @@ def test_feed_stays_put_when_reading_history(qtbot):
     v.resize(400, 300)
     v.show()
     fill(v, 15)
-    qtbot.wait(50)
     bar = v._scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0 and bar.value() == bar.maximum(), timeout=3000)
     bar.setValue(0)  # Master scrolled up to read
     v.append(msg(99, "agent", ru="новое\n" * 5, en="new"))
     v.update_message(msg(3, "agent", ru="перевод\n" * 8, en="line"))
