@@ -129,7 +129,7 @@ class TasksPanel(QDialog):
         self.assign_button.setEnabled(status == "todo")
         self.open_button.setEnabled(t is not None and t.thread_id is not None)
         self.done_button.setEnabled(status == "needs_review")
-        self.return_button.setEnabled(status == "needs_review")
+        self.return_button.setEnabled(status == "needs_review" and t is not None and t.thread_id is not None)
         self.delete_button.setEnabled(t is not None)
 
     # ------------------------------------------------------------ questions (replaced in tests)

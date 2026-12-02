@@ -1,9 +1,13 @@
 import hashlib
 import importlib.util
 import json
+import os
 import sys
+import threading
 from pathlib import Path
 from typing import Literal, Protocol
+
+_CACHE_LOCK = threading.Lock()
 
 Lang = Literal["ru", "en"]
 Granularity = Literal["sentence", "line"]
@@ -31,6 +35,7 @@ class CT2Translator(Translator):
 
     def _load(self):
         if self._loaded is None:
+            os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
             import ctranslate2
             import sentencepiece as spm
 
@@ -60,29 +65,35 @@ def _check_files(models_dir: Path, files: dict[str, str]) -> None:
     size and mtime: hashing the LLM models takes seconds on every start otherwise."""
     # shortcut: a same-size edit that also restores mtime is missed; whoever can do that can edit manifest.json too
     cache_path = models_dir / ".hash-cache.json"
-    try:
-        cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        cache = cache if isinstance(cache, dict) else {}
-    except (OSError, ValueError):
-        cache = {}
-    changed = False
-    try:
-        for rel, digest in files.items():
-            path = models_dir / rel
-            if not path.is_file():
-                raise ModelIntegrityError(path)
-            st = path.stat()
-            key = f"{rel}|{st.st_size}|{st.st_mtime_ns}"
-            if key not in cache:
-                cache[key], changed = _hash_file(path), True
-            if cache[key] != digest:
-                raise ModelIntegrityError(path)
-    finally:
-        if changed:
-            try:
-                cache_path.write_text(json.dumps(cache), encoding="utf-8")
-            except OSError:
-                pass  # no cache: the next start hashes again
+    with _CACHE_LOCK:
+        try:
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            cache = cache if isinstance(cache, dict) else {}
+        except (OSError, ValueError):
+            cache = {}
+        changed = False
+        try:
+            for rel, digest in files.items():
+                path = models_dir / rel
+                if not path.is_file():
+                    raise ModelIntegrityError(path)
+                st = path.stat()
+                key = f"{rel}|{st.st_size}|{st.st_mtime_ns}"
+                if key not in cache:
+                    cache[key], changed = _hash_file(path), True
+                if cache[key] != digest:
+                    raise ModelIntegrityError(path)
+        finally:
+            if changed:
+                tmp = cache_path.with_name(f".hash-cache.{os.getpid()}.{threading.get_ident()}.tmp")
+                try:
+                    tmp.write_text(json.dumps(cache), encoding="utf-8")
+                    os.replace(tmp, cache_path)
+                except OSError:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass  # no cache: the next start hashes again
 
 
 def _hash_file(path: Path) -> str:

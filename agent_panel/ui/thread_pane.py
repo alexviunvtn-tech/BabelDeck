@@ -55,7 +55,7 @@ class ThreadPane(QWidget):
         self.terminal_badge.setObjectName("InTerminalBadge")
         self.terminal_badge.setToolTip("The session runs in a terminal; the panel waits for Resume here")
         self.terminal_badge.setVisible(controller.in_terminal)
-        controller.terminal_changed.connect(lambda _id: self.terminal_badge.setVisible(self.controller.in_terminal))
+        controller.terminal_changed.connect(self._refresh_terminal_badge)
         row.addWidget(self.terminal_badge)
         self.background_counter = QToolButton()
         self.background_counter.setObjectName("BackgroundCounter")
@@ -66,7 +66,7 @@ class ThreadPane(QWidget):
         controller.background_changed.connect(self._refresh_background)
         self._refresh_background()
         thread = store.thread(self.thread_id)
-        self.picker = ChoicePicker(restart_hint=True)
+        self.picker = ChoicePicker(restart_hint=True, parent=self)
         self.picker.fill(thread.agent, Choice(thread.model, thread.effort),
                          workspace.agy_models() if thread.agent == "agy" else [])
         self.picker.changed.connect(controller.set_choice)
@@ -113,7 +113,22 @@ class ThreadPane(QWidget):
 
     def release(self) -> None:
         """Takes the chat widget back out before this pane is deleted: the thread's controller keeps it."""
+        for sig, slot in ((self.controller.terminal_changed, self._refresh_terminal_badge),
+                          (self.controller.background_changed, self._refresh_background),
+                          (self.picker.changed, self.controller.set_choice),
+                          (self._ws.activity_changed, self.refresh)):
+            try:
+                sig.disconnect(slot)
+            except RuntimeError:
+                pass
+        if self.background_list is not None:
+            self.background_list.close()
+            self.background_list.deleteLater()
+            self.background_list = None
         self.controller.widget.setParent(None)
+
+    def _refresh_terminal_badge(self, _thread_id: int = 0) -> None:
+        self.terminal_badge.setVisible(self.controller.in_terminal)
 
     def refresh(self) -> None:
         if not self._store.thread_exists(self.thread_id):

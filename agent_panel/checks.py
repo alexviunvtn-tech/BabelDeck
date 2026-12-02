@@ -30,7 +30,8 @@ def _database(store_path: Path) -> CheckResult:
 
 
 def _translator(name: str, store_path: Path, models_dir: Path, pair) -> CheckResult:
-    engine_id = chosen_engine(Store(store_path), pair)
+    with Store(store_path) as store:
+        engine_id = chosen_engine(store, pair)
     problem = engine_problem(models_dir, engine_id)
     if problem is None:
         return CheckResult(name, True, ENGINES[engine_id].label)

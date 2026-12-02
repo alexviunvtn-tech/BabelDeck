@@ -32,7 +32,15 @@ class Theme:
         return QColor(self.value(f"colors.{key}"))
 
     def path(self, rel: str) -> Path | None:
-        return next((d / rel for d in self._dirs if (d / rel).is_file()), None)
+        for d in self._dirs:
+            try:
+                base = d.resolve()
+                candidate = (base / rel).resolve()
+                if candidate.is_relative_to(base) and candidate.is_file():
+                    return d / rel
+            except OSError:
+                continue
+        return None
 
     def icon(self, name: str) -> QIcon:
         p = self.path(f"icons/{name}.svg")
@@ -72,6 +80,8 @@ def load_theme(name: str, themes_dir: Path = THEMES_DIR) -> Theme:
         return Theme(DEFAULT, default_data, [default_dir], [])
     own_dir = themes_dir / name
     try:
+        if not own_dir.resolve().is_relative_to(themes_dir.resolve()):
+            raise ValueError("theme path escapes themes folder")
         own = json.loads((own_dir / "theme.json").read_text(encoding="utf-8"))
         if not isinstance(own, dict):
             raise ValueError("top level must be an object")
@@ -101,7 +111,7 @@ def render_qss(theme: Theme) -> str:
         if p is None:
             theme.warnings.append(f"style.qss uses missing file {m.group(1)}")
             return ""
-        return p.resolve().as_posix()
+        return p.resolve().as_posix().replace('"', "")
 
     return _PLACEHOLDER.sub(repl, _FILE.sub(file_repl, text))
 

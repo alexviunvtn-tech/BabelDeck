@@ -53,7 +53,7 @@ class Sidebar(QWidget):
         self.search_box = QLineEdit()
         self.search_box.setObjectName("SearchBox")
         self.search_box.setPlaceholderText("Search all projects (Ctrl+K)")
-        self.search_box.addAction(theme.icon("search"), QLineEdit.LeadingPosition)
+        self._search_action = self.search_box.addAction(theme.icon("search"), QLineEdit.LeadingPosition)
         self.search_box.returnPressed.connect(self._submit_search)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self, context=Qt.WindowShortcut)
         self.search_shortcut.activated.connect(self.focus_search)
@@ -100,14 +100,27 @@ class Sidebar(QWidget):
 
     # ------------------------------------------------------------ public
 
+    def set_theme(self, theme: Theme) -> None:
+        self._theme = theme
+        self._search_action.setIcon(theme.icon("search"))
+        self.activity_button.setIcon(theme.icon("activity"))
+        self.add_project_button.setIcon(theme.icon("add"))
+        if self._store is not None:
+            self.reload(self._store)
+
     def reload(self, store: Store) -> None:
         self._store = store
-        keep = self.current_chat() or int(store.get_setting("last_chat", "0") or 0)
+        try:
+            last_saved = int(store.get_setting("last_chat", "0") or 0)
+        except ValueError:
+            last_saved = 0
+        keep = self.current_chat() or last_saved
         archived = self.show_archived_toggle.isChecked()
         expanded = self._expanded_setting()
         self._loading = True
         self.tree.blockSignals(True)
         self.tree.clear()
+        self._chat_project.clear()
         self._items.clear()
         self._rows.clear()
         self._badges.clear()
@@ -300,7 +313,13 @@ class Sidebar(QWidget):
     def _expanded_setting(self) -> set[int] | None:
         """None until Master opened or closed a project: then all projects start open."""
         raw = self._store.get_setting("sidebar_expanded", "-") if self._store else "-"
-        return None if raw == "-" else {int(x) for x in raw.split(",") if x}
+        if raw == "-":
+            return None
+        ids = set()
+        for x in raw.split(","):
+            if x.strip().isdigit():
+                ids.add(int(x.strip()))
+        return ids
 
     def _save_expanded(self, item: QTreeWidgetItem, expanded: bool) -> None:
         kind, item_id = item.data(0, Qt.UserRole)

@@ -17,8 +17,9 @@ def _index(combo: QComboBox, value: str | None) -> int:
 class ChoicePicker(QObject):
     changed = Signal(object)  # Choice; only when Master changes a list, not on fill()
 
-    def __init__(self, model_name: str = "ModelCombo", effort_name: str = "EffortCombo", restart_hint: bool = False):
-        super().__init__()
+    def __init__(self, model_name: str = "ModelCombo", effort_name: str = "EffortCombo", restart_hint: bool = False,
+                 parent: QObject | None = None):
+        super().__init__(parent)
         self.model_combo, self.effort_combo = QComboBox(), QComboBox()
         self.model_combo.setObjectName(model_name)
         self.effort_combo.setObjectName(effort_name)

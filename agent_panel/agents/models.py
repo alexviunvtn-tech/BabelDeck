@@ -1,6 +1,7 @@
 """Which models and efforts a thread may pick. Facts behind every choice: Docs/model-effort-probe.md."""
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Callable
 
@@ -60,17 +61,21 @@ class AgyCatalog:
     def __init__(self, run=subprocess.run, agy_path: Callable[[], str] = _find_agy):
         self._run, self._agy_path = run, agy_path
         self._models: list[AgyModel] | None = None
+        self._lock = threading.Lock()
 
     def models(self, refresh: bool = False) -> list[AgyModel]:
         """Cached in memory, a failure ([]) too: callers sit on the UI thread. refresh=True asks agy again."""
-        if self._models is None or refresh:
-            try:
-                r = self._run([self._agy_path(), "models"], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                self._models = parse_agy_models(r.stdout) if r.returncode == 0 else []
-            except (OSError, subprocess.SubprocessError):
-                self._models = []
-        return self._models
+        if not refresh and self._models is not None:
+            return self._models
+        with self._lock:
+            if self._models is None or refresh:
+                try:
+                    r = self._run([self._agy_path(), "models"], capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    self._models = parse_agy_models(r.stdout) if r.returncode == 0 else []
+                except (OSError, subprocess.SubprocessError):
+                    self._models = []
+            return self._models
 
 
 def default_choice(store: Store, agent: Agent) -> Choice:

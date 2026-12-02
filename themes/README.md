@@ -62,12 +62,15 @@ Tree arrows: `branch_closed`, `branch_open` (used by `style.qss` through `{{file
 | `ThreadTitle` | `#id title` in the thread header |
 | `ThreadStatus` | task status in the thread header; property `status` like `ThreadPreview` |
 | `DoneButton`, `ReturnButton`, `SplitButton`, `ClosePaneButton` | thread header buttons |
-| `ThreadMenuButton` | `…` menu of a thread: Rename, Archive, Delete |
+| `ThreadMenuButton` | `…` menu of a thread: Continue in new thread, Open in terminal, Move to chat, Rename, Archive, Delete |
+| `InTerminalBadge` | "In terminal" badge in the thread header |
+| `BackgroundCounter`, `BackgroundList`, `BackgroundStopButton` | background tasks counter in the thread header, its popup list, and Stop buttons |
 | `ModelCombo`, `EffortCombo` | Model and Effort lists in the thread header and in New thread |
 | `StatusBadge` | badge; property `status` = `idle` / `working` / `needs_permission` / `new` |
 | `NewProjectDialog`, `NewChatDialog`, `NewThreadDialog`, `SettingsDialog` | dialogs |
 | `DefaultClaudeModel`, `DefaultClaudeEffort`, `DefaultAgyModel`, `DefaultAgyEffort` | Settings → Agents: model and effort for new threads |
 | `RefreshAgyModels` | Settings → Agents: "Refresh Antigravity models" |
+| `EngineRuEn`, `EngineEnRu`, `HandoffAfter` | Settings: translation engine selectors and handoff threshold |
 | `ChatFeedView` | the open chat: header, feed, composer |
 | `ChatHeader`, `ChatTitle`, `ChatPath` | chat header, its `Project / # Chat`, the project folder in small print |
 | `ChatBriefButton`, `ProjectBriefButton`, `TasksButton`, `NewThreadButton` | header buttons |
@@ -93,7 +96,9 @@ Tree arrows: `branch_closed`, `branch_open` (used by `style.qss` through `{{file
 | `SearchResult` | one result (click opens the thread or the project's first chat) |
 | `SearchPlace`, `SearchSnippet` | where it was found, the text with the match in bold |
 | `SearchEmpty` | "No results for …" |
-| `ThreadView`, `ThreadFeed` | a thread's message feed and its inner area |
+| `ThreadView`, `ThreadFeed`, `ChatPage` | a thread's message feed, its inner area, and thread page container |
+| `HandoffBanner`, `HandoffContinueButton`, `HandoffNotNowButton` | long-thread continuation hint banner and its buttons |
+| `TerminalBanner`, `ResumeHereButton` | banner shown while the session is open in a terminal |
 | `MessageText`, `OriginalText` | message text and the folded English original |
 | `UserBubble`, `AgentBubble` | messages |
 | `ToolLine`, `NoticeLine`, `ErrorLine` | tool call line, notice, error |
@@ -109,7 +114,7 @@ Tree arrows: `branch_closed`, `branch_open` (used by `style.qss` through `{{file
 | `MoveThreadDialog`, `MoveChatCombo`, `MoveNewChatEdit` | Move to chat… dialog, its chat list, the new chat name |
 | `TokenLabel` | under a reply: tokens, model, effort (`1.2k tokens · opus · high`) |
 | `ShowOriginalButton` | shows the English original |
-| `Composer`, `SendAsIsButton` | input area, send without translation |
+| `Composer`, `SendAsIsButton`, `BackToRussianButton` | input area, send without translation, return from English preview to Russian |
 | `TranslationFailureBar` | "Translation lost protected text" bar in the composer |
 | `ComposerHint` | hint that blocks sending (unknown `@agent`, missing `#N` thread) or a file that can't be attached |
 | `AttachmentBar` | files waiting above the input field |

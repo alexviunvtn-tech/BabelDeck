@@ -3,6 +3,7 @@ orders, notes and results; the composer.
 '@claude …' / '@agy …' as the first word opens a thread; any other message is a note for Master."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from shiboken6 import isValid
 
 from agent_panel.orders import AGENT_ALIASES, OrderError, check_refs, parse_order
 from agent_panel.store import FeedItem, Store
@@ -71,6 +72,10 @@ class ChatFeedView(QWidget):
         self.project_id = store.chat(chat_id).project_id
         self._store, self._ws, self._theme = store, workspace, theme
         self._next_choice = None  # model and effort picked in New thread, for the order it puts in the composer
+        self._active = True  # MainWindow marks hidden chat views inactive to skip offscreen rebuilds
+        self._dirty = False
+        self._closed = False
+        self._loaded_once = False
 
         self.header = ChatHeader(theme)
         self.header.chat_brief_button.clicked.connect(lambda: self.brief_requested.emit("chat", chat_id))
@@ -102,14 +107,38 @@ class ChatFeedView(QWidget):
         lay.addWidget(self.header)
         lay.addWidget(self._scroll, 1)
         lay.addWidget(self.composer)
-        workspace.activity_changed.connect(self.refresh)
+        workspace.activity_changed.connect(self._on_activity_changed)
         self.refresh()
 
     # ------------------------------------------------------------ public
 
+    def set_active(self, active: bool) -> None:
+        self._active = active
+        if active and self._dirty:
+            self.refresh()
+
+    def release(self) -> None:
+        self._closed = True
+        try:
+            self._ws.activity_changed.disconnect(self._on_activity_changed)
+        except RuntimeError:
+            pass
+
+    def _on_activity_changed(self) -> None:
+        if self._closed or not isValid(self):
+            return
+        if not self._active:
+            self._dirty = True
+            return
+        self.refresh()
+
     def refresh(self) -> None:
-        if not self._store.chat_exists(self.chat_id):
+        if self._closed or not isValid(self) or not self._store.chat_exists(self.chat_id):
             return  # deleted; the window drops this view
+        self._dirty = False
+        bar = self._scroll.verticalScrollBar()
+        stick = (not self._loaded_once) or (bar.value() >= bar.maximum() - 4)
+        saved_scroll = bar.value()
         project, chat = self._store.project(self.project_id), self._store.chat(self.chat_id)
         self.header.title.setText(f"{project.name} / # {chat.title}")
         self.header.path.setText(str(project.path))
@@ -119,9 +148,12 @@ class ChatFeedView(QWidget):
             old = self._feed.takeAt(0).widget()
             old.setParent(None)  # gone at once, deleted when Qt is ready
             old.deleteLater()
+        attachments_by_feed = self._store.attachments_for_chat_feeds(self.chat_id)
         for item in self._store.feed(self.chat_id):
-            self._feed.insertWidget(self._feed.count() - 1, self._item(item))
-        self._scroll.verticalScrollBar().setValue(self._scroll.verticalScrollBar().maximum())
+            self._feed.insertWidget(self._feed.count() - 1,
+                                    self._item(item, project.path, attachments_by_feed.get(item.id, ())))
+        self._loaded_once = True
+        bar.setValue(bar.maximum() if stick else min(saved_scroll, bar.maximum()))
 
     def feed_items(self) -> list[QWidget]:
         return [self._feed.itemAt(i).widget() for i in range(self._feed.count() - 1)]
@@ -140,13 +172,14 @@ class ChatFeedView(QWidget):
 
     # ------------------------------------------------------------ feed items
 
-    def _item(self, item: FeedItem) -> QWidget:
+    def _item(self, item: FeedItem, project_path=None, attachments=None) -> QWidget:
         frame = QFrame()
         frame.setObjectName(_FEED_NAMES[item.kind])
         lay = QVBoxLayout(frame)
         lay.addWidget(_text("FeedText", item.text_ru if item.text_ru is not None else item.text_en or ""))
-        chips = chip_row(self._theme, self._store.project(self.project_id).path,
-                         self._store.attachments_for_feed(item.id))
+        root = project_path if project_path is not None else self._store.project(self.project_id).path
+        files = attachments if attachments is not None else self._store.attachments_for_feed(item.id)
+        chips = chip_row(self._theme, root, files)
         if chips is not None:
             lay.addWidget(chips)
         if item.thread_id is not None and self._store.thread_exists(item.thread_id):
@@ -175,19 +208,32 @@ class ChatFeedView(QWidget):
     # ------------------------------------------------------------ sending
 
     def _translate(self, text_ru: str) -> None:
-        self._ws.translate(text_ru, self._on_translated)
+        self._ws.translate(text_ru, self._on_translated, on_error=self._on_translation_failed)
 
     def _on_translated(self, text_en: str | None) -> None:
+        if self._closed or not isValid(self) or not isValid(self.composer):
+            return
         if text_en is None:
             self.composer.translation_failed("the translator is not available")
         else:
             self.composer.set_translation(text_en)
 
+    def _on_translation_failed(self, error: str) -> None:
+        if self._closed or not isValid(self) or not isValid(self.composer):
+            return
+        self.composer.translation_failed(error)
+
     def _post(self, text_en: str, text_ru: str, files: list[FileRef] = ()) -> None:
         pick, self._next_choice = self._next_choice, None
         # only for the order the dialog wrote; anything else (None) takes the Settings defaults
-        choice = pick[1] if pick and parse_order(text_ru).agent == pick[0] else None
-        self._ws.post(self.chat_id, text_en, text_ru, choice, files)
+        try:
+            choice = pick[1] if pick and parse_order(text_ru).agent == pick[0] else None
+            self._ws.post(self.chat_id, text_en, text_ru, choice, files)
+        except OrderError as e:
+            self.composer.edit.setPlainText(text_ru)
+            self.composer.hint_label.setText(str(e))
+            self.composer.hint_label.show()
+            return
         self.refresh()
 
     def _new_thread(self) -> None:

@@ -1,6 +1,6 @@
 """Main window in three columns: sidebar | chat feed (or Activity, Search) | up to two thread panes side by side."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget,
                                QWidget)
 
@@ -79,7 +79,7 @@ class MainWindow(QMainWindow):
         self.sidebar.add_project_requested.connect(self.new_project)
         self.sidebar.add_chat_requested.connect(self.new_chat)
         self.sidebar.chat_selected.connect(self.show_chat)
-        self.sidebar.activity_selected.connect(lambda: self.center.setCurrentWidget(self.activity_view))
+        self.sidebar.activity_selected.connect(lambda: self._show_center(self.activity_view))
         workspace.activity_changed.connect(self._update_activity_count)
         self.sidebar.search_submitted.connect(self.search)
         self.sidebar.project_action.connect(self.project_action)
@@ -95,9 +95,17 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ projects and chats
 
+    def _show_center(self, widget: QWidget) -> None:
+        prev = self.center.currentWidget()
+        if isinstance(prev, ChatFeedView) and prev is not widget:
+            prev.set_active(False)
+        self.center.setCurrentWidget(widget)
+        if isinstance(widget, ChatFeedView):
+            widget.set_active(True)
+
     def search(self, query: str) -> None:
         self.search_view.run(query)
-        self.center.setCurrentWidget(self.search_view)
+        self._show_center(self.search_view)
 
     def _update_activity_count(self) -> None:
         self.sidebar.set_activity_count(self.activity_view.count())
@@ -111,7 +119,7 @@ class MainWindow(QMainWindow):
             view.hint.connect(lambda text: self.show_warnings([text]))
             self._feed_views[chat_id] = view
             self.center.addWidget(view)
-        self.center.setCurrentWidget(self._feed_views[chat_id])
+        self._show_center(self._feed_views[chat_id])
 
     def feed_view(self, chat_id: int) -> ChatFeedView | None:
         return self._feed_views.get(chat_id)
@@ -159,8 +167,7 @@ class MainWindow(QMainWindow):
     def new_chat(self, project_id: int) -> None:
         dialog = NewChatDialog(self.theme, self)
         if dialog.exec():
-            chat = self.workspace.add_chat(project_id, dialog.value())
-            self.sidebar.reload(self.store)
+            chat = self.workspace.add_chat(project_id, dialog.value())  # chat_added already reloads sidebar
             self.sidebar.select_chat(chat.id)
 
     # ------------------------------------------------------------ thread panes
@@ -283,6 +290,7 @@ class MainWindow(QMainWindow):
                 self._dialogs.pop(key).close()
         view = self._feed_views.pop(chat_id, None)
         if view is not None:
+            view.release()
             if self.center.currentWidget() is view:
                 self.center.setCurrentWidget(self.empty_hint)
             self.center.removeWidget(view)
@@ -337,7 +345,26 @@ class MainWindow(QMainWindow):
 
     def reload_theme(self) -> None:
         self.theme = load_theme(self.store.get_setting("theme", "default"), self._themes_dir)
-        apply_theme(QApplication.instance(), self.theme)
+        app = QApplication.instance()
+        apply_theme(app, self.theme)
+        self.setWindowTitle(self.theme.value("brand.title"))
+        logo = self.theme.path(self.theme.value("splash.logo"))
+        if logo:
+            icon = QIcon(str(logo))
+            app.setWindowIcon(icon)
+            if hasattr(self, "notifier") and self.notifier is not None:
+                self.notifier.tray.setIcon(icon)
+                self.notifier.tray.setToolTip(self.theme.value("brand.title"))
+        self.workspace._theme = self.theme
+        self.sidebar.set_theme(self.theme)
+        self.activity_view._theme = self.theme
+        self.activity_view.refresh()
+        self.search_view._theme = self.theme
+        for view in self._feed_views.values():
+            view._theme = self.theme
+            view.bookmarks._theme = self.theme
+            view.bookmarks.reload()
+            view.refresh()
         self.show_warnings(self.theme.warnings or ["Theme reloaded."])
 
     def show_warnings(self, warnings: list[str]) -> None:

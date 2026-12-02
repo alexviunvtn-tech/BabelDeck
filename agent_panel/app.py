@@ -1,4 +1,6 @@
 """Wiring: one ThreadController per open thread, one shared translation worker, the main window."""
+import os
+import sqlite3
 import sys
 import threading
 from pathlib import Path
@@ -33,6 +35,7 @@ class ThreadController(QObject):
     order_sent = Signal(int)  # thread_id: Master wrote to the thread
     turn_finished = Signal(int, object)  # thread_id, last agent message id of the turn or None
     turn_failed = Signal(int, str)  # thread_id, error text
+    turn_stopped = Signal(int)  # thread_id: turn stopped by Master
     permission_waiting = Signal(int, bool)  # thread_id, waiting
     message_translated = Signal(int, str)  # message_id, text_ru
     continue_requested = Signal(int)  # thread_id: Master clicked Continue in new thread on the hint
@@ -92,7 +95,7 @@ class ThreadController(QObject):
         lay.addWidget(self.terminal_banner)
         lay.addWidget(self.composer)
         self._theme = theme
-        self.view.show_messages(store.messages(thread.id))
+        self.view.show_messages(store.messages(thread.id), store.attachments_for_thread(thread.id))
         if thread.model or thread.effort:  # a saved choice the agent would now reject goes back to Default
             choice, why = fix_choice(thread.agent, Choice(thread.model, thread.effort),
                                      agy_models() if thread.agent == "agy" else [])
@@ -129,13 +132,24 @@ class ThreadController(QObject):
             return
         self._closed = True
         self._brief_timer.stop()
-        self._worker.done.disconnect(self._on_translated)
-        self._worker.failed.disconnect(self._on_translation_failed)
+        self._handoff = None
+        self._handoff_queued = None
+        for card in self._cards.values():
+            card.lock("deny")
+        self._cards.clear()
+        try:
+            self._worker.done.disconnect(self._on_translated)
+            self._worker.failed.disconnect(self._on_translation_failed)
+        except RuntimeError:
+            pass
         self._drop_session()
 
     def _drop_session(self) -> None:
         if self._session is not None:
-            self._session.event.disconnect(self._on_event)
+            try:
+                self._session.event.disconnect(self._on_event)
+            except RuntimeError:
+                pass
             self._session.close()
             self._session = None
         if self._background:  # the session's tasks ended with it
@@ -147,8 +161,15 @@ class ThreadController(QObject):
         blocked until resume_here(): two writers in one session would mix the conversation."""
         self._waiting_brief = []
         self._brief_timer.stop()
+        handoff, self._handoff = self._handoff, None
+        queued, self._handoff_queued = self._handoff_queued, None
         self._drop_session()
         self._turn_over()  # locks unanswered permission cards, composer and status back to idle
+        if handoff is not None:
+            self._add("notice", "Handoff note failed: opened in a terminal. Nothing was moved.")
+            handoff(None)
+        if queued is not None:
+            queued(None)
         self.in_terminal = True
         self.composer.setEnabled(False)
         self.handoff_banner.hide()
@@ -242,6 +263,8 @@ class ThreadController(QObject):
         if self.in_terminal:
             self._add("notice", "Handoff note failed: this thread is open in a terminal. Nothing was moved.")
             return
+        if self._handoff is not None or self._handoff_queued is not None:
+            return  # already writing or queued: ignore duplicate click
         if self.busy:
             self._handoff_queued = done
             return
@@ -334,7 +357,8 @@ class ThreadController(QObject):
 
     def _send(self, text_en: str, text_ru: str, files: list[FileRef]) -> None:
         order = parse_order(text_ru)  # the composer already ran validate()
-        self.send_order(strip_mention(text_en) if order.agent else text_en, order.body, order.refs, files)
+        body_en = strip_mention(text_en, order.agent, order.body) if order.agent else text_en
+        self.send_order(body_en, order.body, order.refs, files)
 
     def _dispatch(self, prompt_en: str, message_id: int | None = None) -> None:
         """message_id: Master's message this prompt carries; it keeps the full prompt for Show original."""
@@ -404,10 +428,16 @@ class ThreadController(QObject):
     # ------------------------------------------------------------ agent events
 
     def _on_event(self, e) -> None:
-        if self._closed:
-            return  # queued before close(): the thread may be gone from the store
+        if self._closed or self._session is None:
+            return  # queued before close() or detach(): drop it
+        sender = self.sender()
+        if sender is not None and sender is not self._session:
+            return  # late event from a previous dropped session
         if isinstance(e, SessionStarted):
-            self._store.set_session_id(self.thread.id, e.session_id)  # at once: survives a crash mid-turn
+            try:
+                self._store.set_session_id(self.thread.id, e.session_id)  # at once: survives a crash mid-turn
+            except sqlite3.IntegrityError:
+                self._add("notice", f"Session {e.session_id} is already linked to another thread.")
             self._resuming = False
         elif isinstance(e, AgentText):
             m = self._add("agent", e.text_en, e.choice if e.choice is not None else self._session.turn_choice)
@@ -452,10 +482,10 @@ class ThreadController(QObject):
                 self._add("notice", "Could not resume the saved session. Start a New thread in this chat "
                                     "for a fresh session.")
             self._last_agent = None  # a later turn's tokens must not land on this turn's reply
+            self._swallow_turn_done = True  # a companion TurnDone from ResultMessage must not emit turn_finished
             self._turn_over()
-            if self._handoff is not None:  # a TurnDone may or may not follow: finish now, swallow it if it comes
+            if self._handoff is not None:
                 self._handoff_error = e.message
-                self._swallow_turn_done = True
                 self._finish_handoff()
                 return
             self.turn_failed.emit(self.thread.id, e.message)
@@ -467,15 +497,18 @@ class ThreadController(QObject):
             self._turn_over()
             if self._handoff is not None:
                 self._finish_handoff()
-            elif self._swallow_turn_done:
+            elif e.failed or self._swallow_turn_done:
                 self._swallow_turn_done = False
+            elif e.stopped:
+                self.turn_stopped.emit(self.thread.id)
             else:
                 self.turn_finished.emit(self.thread.id, reply)
                 self._update_handoff_banner()
 
     def _on_decided(self, request_id: str, decision: str) -> None:
         self._cards.pop(request_id, None)
-        self._session.answer_permission(request_id, decision)
+        if self._session is not None:
+            self._session.answer_permission(request_id, decision)
         if not self._cards:
             self._set_status("working")
             self.permission_waiting.emit(self.thread.id, False)
@@ -546,6 +579,8 @@ def main() -> int:
 
     from agent_panel.console import attach_hidden_console, redirect_output, set_app_id
 
+    # Set before ctranslate2 or llama_cpp loads its OpenMP DLL so switching engines never aborts the process.
+    os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
     ensure_dirs()
     redirect_output(DATA_DIR / "panel.log")  # started by the shortcut (pythonw): keep errors
     attach_hidden_console()
@@ -574,8 +609,10 @@ def main() -> int:
     window = MainWindow(store, theme, workspace)
     window.show_warnings(warnings)
     connect_engine_switch(window, worker, store, MODELS_DIR, built=built)
-    window.attach_notifier(Notifier(theme, store, window.is_thread_visible))
+    notifier = Notifier(theme, store, window.is_thread_visible)
+    window.attach_notifier(notifier)
 
+    splash = None
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):
         splash = BootSplash(theme)
         splash.finished.connect(lambda _ok: window.showMaximized())
@@ -585,6 +622,10 @@ def main() -> int:
         threading.Thread(target=AGY_CATALOG.models, daemon=True).start()  # the splash check does this otherwise
         window.showMaximized()
     code = app.exec()
+    if splash is not None:
+        splash.stop()
+    notifier.close()
     workspace.shutdown()
     worker.shutdown()
+    store.close()
     return code

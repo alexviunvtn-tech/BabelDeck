@@ -149,10 +149,12 @@ def test_options_follow_rules(qtbot, session_with):
 
 
 def test_message_while_busy_is_queued(qtbot, session_with):
-    s, got, log = session_with(lambda p: messages("simple_reply"))
+    s, got, log = session_with(lambda p: messages("simple_reply"), hold=True)
     s.send("one")
+    qtbot.waitUntil(lambda: "query:one" in log, timeout=5000)
     s.send("two")
     assert s.busy
+    s._loop().call_soon_threadsafe(s._fake.hold.set)
     qtbot.waitUntil(lambda: sum(isinstance(e, TurnDone) for e in got) == 2, timeout=5000)
     assert [x for x in log if x != "connect"] == ["query:one", "end:one", "query:two", "end:two"]
     assert log.count("connect") == 1

@@ -71,6 +71,7 @@ class BootSplash(QWidget):
         self._all_received = False
         self._closing_scheduled = False
         self._done = False
+        self._runner: _Runner | None = None
 
         self.continue_button = QPushButton("Continue", self)
         self.continue_button.setObjectName("SplashContinueButton")
@@ -92,8 +93,15 @@ class BootSplash(QWidget):
         runner = _Runner(checks)
         runner.result.connect(self._on_result)
         runner.finished.connect(self._on_all_received)
+        self._runner = runner
         _RUNNING.add(runner)
         runner.start()
+
+    def stop(self, timeout_ms: int = 2000) -> None:
+        """Called on app exit so a still-running check thread does not abort QThread teardown."""
+        self._timer.stop()
+        if self._runner is not None and self._runner.isRunning():
+            self._runner.wait(timeout_ms)
 
     def log_text(self) -> str:
         return "\n".join(line.text for line in self._lines)
@@ -228,9 +236,11 @@ class BootSplash(QWidget):
         x0, line_h = 48, fm.height() + 4
         y = h - 40 - line_h * max(len(self._lines) - 1, 0)
         if self._lines:  # dark plate so the log stays readable over the grid
+            plate_w = self.width() - x0 - 36
             plate = QColor(self._c["bg"])
             plate.setAlpha(200)
-            p.fillRect(QRectF(x0 - 12, y - fm.ascent() - 8, 640, line_h * len(self._lines) + 12), plate)
+            p.fillRect(QRectF(x0 - 12, y - fm.ascent() - 8, plate_w, line_h * len(self._lines) + 12), plate)
+        max_x = self.width() - 48
         for line in self._lines:
             if t < line.start:
                 break
@@ -242,7 +252,11 @@ class BootSplash(QWidget):
                 piece = part[:max(0, shown)]
                 shown -= len(part)
                 if piece:
+                    avail = int(max_x - x)
+                    if avail <= 0:
+                        break
+                    clipped = fm.elidedText(piece, Qt.ElideRight, avail)
                     p.setPen(color)
-                    p.drawText(QPointF(x, y), piece)
-                    x += fm.horizontalAdvance(piece)
+                    p.drawText(QPointF(x, y), clipped)
+                    x += fm.horizontalAdvance(clipped)
             y += line_h

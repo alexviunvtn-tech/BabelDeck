@@ -64,9 +64,12 @@ class Workspace(QObject):
         self._waiting: dict[int, str] = {}  # thread_id -> since, threads that wait for a permission answer
         self._summaries: dict[int, int] = {}  # agent message id -> feed item id, to add the Russian text later
         self._jobs: dict[str, Callable[[str | None], None]] = {}  # translation job -> callback(result or None)
+        self._error_jobs: dict[str, Callable[[str], None]] = {}  # optional error callback(error_text)
         self._brief_jobs: dict[tuple[str, int], str] = {}  # (owner, id) -> Russian brief being translated now
         self._brief_failed: dict[tuple[str, int], str] = {}  # (owner, id) -> Russian brief whose translation failed
         self._n = 0
+        self._import_lock = threading.Lock()
+        self._import_thread: threading.Thread | None = None
         self.read_session = read_session  # tests put a fake here
         self.last_imported: list[int] = []  # thread ids of the last finished import, in plan order
         worker.done.connect(self._on_translated)
@@ -79,15 +82,18 @@ class Workspace(QObject):
             thread = self._store.thread(thread_id)
             chat = self._store.chat(thread.chat_id)
             project = self._store.project(chat.project_id)
-            ctrl = ThreadController(thread, chat, project, self._store, self._worker,
-                                    self._factory(thread, self._store), self._theme,
-                                    brief=lambda: self.brief_for_prompt("project", project.id),
-                                    chat_brief=lambda: self.brief_for_prompt("chat", chat.id),
-                                    agy_models=self.agy_models)
+            ctrl = ThreadController(
+                thread, chat, project, self._store, self._worker,
+                self._factory(thread, self._store), self._theme,
+                brief=lambda pid=project.id: self.brief_for_prompt("project", pid),
+                chat_brief=lambda tid=thread_id: self.brief_for_prompt(
+                    "chat", self._controllers[tid].chat.id if tid in self._controllers else self._store.thread(tid).chat_id),
+                agy_models=self.agy_models)
             ctrl.order_sent.connect(self._on_order_sent)
             ctrl.status_changed.connect(self._on_status_changed)
             ctrl.turn_finished.connect(self._on_turn_finished)
             ctrl.turn_failed.connect(self._on_turn_failed)
+            ctrl.turn_stopped.connect(self._on_turn_stopped)
             ctrl.permission_waiting.connect(self._on_permission_waiting)
             ctrl.message_translated.connect(self._on_message_translated)
             ctrl.continue_requested.connect(self._on_continue_requested)
@@ -104,10 +110,22 @@ class Workspace(QObject):
         self.chat_added.emit(chat.id)
         return chat
 
-    def import_sessions(self, plan: list[ImportItem]) -> None:
+    @property
+    def importing(self) -> bool:
+        with self._import_lock:
+            return self._import_thread is not None and self._import_thread.is_alive()
+
+    def import_sessions(self, plan: list[ImportItem]) -> bool:
         """Import sessions in the background: projects and chats are made as needed, each session's history is read
-        and stored with its thread in one transaction. import_progress / import_finished report back."""
-        threading.Thread(target=self._import, args=(list(plan),), daemon=True, name="import-sessions").start()
+        and stored with its thread in one transaction. import_progress / import_finished report back.
+        Returns False if another import is already running."""
+        with self._import_lock:
+            if self._import_thread is not None and self._import_thread.is_alive():
+                return False
+            t = threading.Thread(target=self._import, args=(list(plan),), daemon=True, name="import-sessions")
+            self._import_thread = t
+            t.start()
+            return True
 
     def _import(self, plan: list[ImportItem]) -> None:
         problems: list[str] = []
@@ -178,31 +196,28 @@ class Workspace(QObject):
                 self._store.add_feed(chat_id, "status", text_ru=ATTACH_NOTICE, text_en=ATTACH_NOTICE)
             return
         check_refs(order, self._store, project_id)
-        thread = self._open(chat_id, order.agent, order.body, text_ru, text_en, choice=choice)
-        self.controller(thread.id).send_order(strip_mention(text_en), order.body, order.refs, files)
+        thread, order_feed_id = self._open(chat_id, order.agent, order.body, text_ru, text_en, choice=choice)
+        self.controller(thread.id).send_order(strip_mention(text_en, order.agent, order.body), order.body,
+                                              order.refs, files)
         # after the thread's own rows: its first-attachment notice must see an empty project
-        self._attach_to_feed(project_id, self._order_item(thread.id), files)
+        self._attach_to_feed(project_id, order_feed_id, files)
 
     def _attach_to_feed(self, project_id: int, feed_id: int, files: list[FileRef]) -> None:
         for path_rel, name, kind in files:
             self._store.add_attachment(project_id, path_rel, name, kind, feed_id=feed_id)
 
-    def _order_item(self, thread_id: int) -> int:
-        chat_id = self._store.thread(thread_id).chat_id
-        return next(f.id for f in self._store.feed(chat_id) if f.kind == "order" and f.thread_id == thread_id)
-
     def _open(self, chat_id: int, agent: Agent, body_ru: str, text_ru: str, text_en: str | None,
-              task_id: int | None = None, choice: Choice | None = None) -> Thread:
+              task_id: int | None = None, choice: Choice | None = None) -> tuple[Thread, int]:
         choice = choice or self.default_choice(agent)  # copied: later changes to the defaults leave it alone
         thread = self._store.add_thread(chat_id, body_ru[:60] or "thread", agent, choice.model, choice.effort)
         if task_id is None:
             self._store.add_task(chat_id, body_ru[:80], agent, thread.id, "working")
         else:
             self._store.update_task(task_id, agent=agent, thread_id=thread.id, status="working")
-        self._store.add_feed(chat_id, "order", thread.id, text_ru=text_ru, text_en=text_en)
+        feed_item = self._store.add_feed(chat_id, "order", thread.id, text_ru=text_ru, text_en=text_en)
         self.thread_opened.emit(thread.id)
         self.activity_changed.emit()
-        return thread
+        return thread, feed_item.id
 
     def continue_thread(self, thread_id: int, extra_ru: str = "") -> None:
         """The thread writes a handoff note (after its running turn); a new thread of the same chat, agent, model
@@ -280,10 +295,14 @@ class Workspace(QObject):
             for sig, slot in ((ctrl.order_sent, self._on_order_sent), (ctrl.status_changed, self._on_status_changed),
                               (ctrl.turn_finished, self._on_turn_finished),
                               (ctrl.turn_failed, self._on_turn_failed),
+                              (ctrl.turn_stopped, self._on_turn_stopped),
                               (ctrl.permission_waiting, self._on_permission_waiting),
                               (ctrl.message_translated, self._on_message_translated),
                               (ctrl.continue_requested, self._on_continue_requested)):
-                sig.disconnect(slot)
+                try:
+                    sig.disconnect(slot)
+                except RuntimeError:
+                    pass
             ctrl.close()
             ctrl.widget.deleteLater()  # the window took it out of its pane before closing the thread
         if self._waiting.pop(thread_id, None) is not None:
@@ -319,6 +338,10 @@ class Workspace(QObject):
     def shutdown(self) -> None:
         for thread_id in list(self._controllers):
             self.close_thread(thread_id)
+        with self._import_lock:
+            imp = self._import_thread
+        if imp is not None and imp.is_alive():
+            imp.join(timeout=10)
 
     # ------------------------------------------------------------ tasks (Done and Return are Master's only)
 
@@ -331,6 +354,8 @@ class Workspace(QObject):
 
     def return_task(self, task_id: int, comment_en: str, comment_ru: str, refs: tuple[int, ...] = ()) -> None:
         task = self._store.task(task_id)
+        if task.thread_id is None:
+            return
         if not self.controller(task.thread_id).send_order(comment_en, comment_ru, refs):
             return  # open in a terminal: the thread said why, the task stays as it was
         self._store.update_task(task_id, status="working", note=None)
@@ -342,13 +367,16 @@ class Workspace(QObject):
         """Return from the UI: checked like a message in the thread ('#N' refs, no other agent), then translated
         (sent in Russian if that fails). Raises OrderError with a hint for the UI."""
         task = self._store.task(task_id)
+        if task.thread_id is None:
+            raise OrderError("This task has no thread yet.")
         hint = self.controller(task.thread_id).validate(comment_ru)
         if hint:
             raise OrderError(hint)
         order = parse_order(comment_ru)
         self.translate(comment_ru, lambda en: self._return_if_alive(
-            task.id, task.thread_id, strip_mention(en) if en and order.agent else en or order.body, order.body,
-            order.refs))
+            task.id, task.thread_id,
+            strip_mention(en, order.agent, order.body) if en and order.agent else en or order.body,
+            order.body, order.refs))
 
     def _return_if_alive(self, task_id: int, thread_id: int, comment_en: str, comment_ru: str,
                          refs: tuple[int, ...]) -> None:
@@ -358,7 +386,7 @@ class Workspace(QObject):
     def assign(self, task_id: int, agent: Agent) -> int:
         """A todo task gets a new thread; its title is the order, sent in English once translated."""
         task = self._store.task(task_id)
-        thread = self._open(task.chat_id, agent, task.title, task.title, None, task_id)
+        thread, _feed_id = self._open(task.chat_id, agent, task.title, task.title, None, task_id)
         self.translate(task.title, lambda en: self._send_if_alive(thread.id, en or task.title, task.title))
         return thread.id
 
@@ -480,6 +508,11 @@ class Workspace(QObject):
         self.notify.emit(f"Agent failed — #{thread_id} {self._title(thread_id)}", message, thread_id)
         self.activity_changed.emit()
 
+    def _on_turn_stopped(self, thread_id: int) -> None:
+        if not self._controllers[thread_id].busy:
+            self._set_task(thread_id, status="needs_review", note="Stopped.")
+        self.activity_changed.emit()
+
     def _on_permission_waiting(self, thread_id: int, waiting: bool) -> None:
         if waiting:
             self._waiting[thread_id] = _now()
@@ -499,18 +532,32 @@ class Workspace(QObject):
 
     # ------------------------------------------------------------ own translations
 
-    def translate(self, text_ru: str, then: Callable[[str | None], None], kind: str = "ws") -> None:
-        """Russian -> English on the shared worker; then(result) runs in the GUI thread, result None on failure."""
+    def translate(self, text_ru: str, then: Callable[[str | None], None], kind: str = "ws",
+                  on_error: Callable[[str], None] | None = None) -> None:
+        """Russian -> English on the shared worker; then(result) runs in the GUI thread, result None on failure.
+        When on_error is given, failures call on_error(error_text) instead of then(None)."""
         self._n += 1
         job = f"{kind}:{self._n}"
         self._jobs[job] = then
+        if on_error is not None:
+            self._error_jobs[job] = on_error
         self._worker.submit(job, text_ru, "ru", "en")
 
-    def _on_translation_failed(self, job: str, _error: str) -> None:
+    def _on_translation_failed(self, job: str, error: str) -> None:
         # worker signals come from its thread; a lambda here made a cycle that GC broke mid-emit and crashed PySide
+        if job.startswith("out:"):
+            parts = job.split(":")
+            if len(parts) == 3 and parts[2].isdigit():
+                self._summaries.pop(int(parts[2]), None)
+        on_error = self._error_jobs.pop(job, None)
+        if on_error is not None:
+            self._jobs.pop(job, None)
+            on_error(error)
+            return
         self._on_translated(job, None)
 
     def _on_translated(self, job: str, result: str | None) -> None:
+        self._error_jobs.pop(job, None)
         then = self._jobs.pop(job, None)
         if then is not None:
             then(result)

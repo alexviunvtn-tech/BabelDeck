@@ -71,9 +71,12 @@ def find_claude(roots: list[Path], now: datetime) -> list[FoundSession]:
     found = []
     for root in roots:
         for path in (root / "projects").glob("*/*.jsonl"):
+            if path.name.startswith("agent-"):  # subagent sidecar files are not standalone sessions
+                continue
             try:
                 messages, _, title, cwd = _parse(path)
-                updated = datetime.fromtimestamp(path.stat().st_mtime)
+                mtime = path.stat().st_mtime
+                updated = datetime.fromtimestamp(mtime, tz=now.tzinfo) if now.tzinfo else datetime.fromtimestamp(mtime)
             except Exception:  # one unreadable file must not hide the others
                 continue
             if not messages or not cwd:

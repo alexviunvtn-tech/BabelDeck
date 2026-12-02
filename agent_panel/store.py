@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY, project_id INTEG
                                         created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE UNIQUE INDEX IF NOT EXISTS threads_session ON threads(agent, agent_session_id)
   WHERE agent_session_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_chats_project ON chats(project_id);
+CREATE INDEX IF NOT EXISTS idx_threads_chat ON threads(chat_id);
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_chat ON tasks(chat_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_thread ON tasks(thread_id);
+CREATE INDEX IF NOT EXISTS idx_feed_chat ON feed(chat_id);
+CREATE INDEX IF NOT EXISTS idx_feed_thread ON feed(thread_id);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_project ON bookmarks(project_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_project ON attachments(project_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_feed ON attachments(feed_id);
 """
 VERSION = 6
 # v2 -> v3: model and effort per thread and per reply. Columns are only added, nothing is dropped.
@@ -92,8 +103,11 @@ _V5 = ("BEGIN; ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0
        "ALTER TABLE messages ADD COLUMN sdk_uuid TEXT; ALTER TABLE threads ADD COLUMN continued_in INTEGER; "
        "PRAGMA user_version = 5; COMMIT;")
 # v5 -> v6: imported threads and messages; one thread per agent session. Columns and an index are only added.
+# Any duplicate (agent, agent_session_id) rows from v5 keep the newest thread's link so the unique index builds cleanly.
 _V6 = ("BEGIN; ALTER TABLE messages ADD COLUMN imported INTEGER NOT NULL DEFAULT 0; "
        "ALTER TABLE threads ADD COLUMN imported_at TEXT; "
+       "UPDATE threads SET agent_session_id = NULL WHERE agent_session_id IS NOT NULL AND id NOT IN "
+       "(SELECT MAX(id) FROM threads WHERE agent_session_id IS NOT NULL GROUP BY agent, agent_session_id); "
        "CREATE UNIQUE INDEX threads_session ON threads(agent, agent_session_id) WHERE agent_session_id IS NOT NULL; "
        "PRAGMA user_version = 6; COMMIT;")
 
@@ -221,7 +235,11 @@ _CYRILLIC = re.compile("[\u0400-\u04FF]")
 
 
 def norm_path(path) -> str:
-    return os.path.normcase(str(Path(path).resolve()))
+    try:
+        resolved = str(Path(path).resolve())
+    except OSError:
+        resolved = os.path.normpath(str(path))
+    return os.path.normcase(resolved)
 
 
 def _snippet(text: str, query: str, width: int = 120) -> str:
@@ -234,24 +252,25 @@ def _snippet(text: str, query: str, width: int = 120) -> str:
 _SEARCH = """
 SELECT 'message', p.id, c.id, m.thread_id, m.id, m.text_ru, m.text_en, m.created_at FROM messages m
   JOIN threads t ON t.id = m.thread_id JOIN chats c ON c.id = t.chat_id JOIN projects p ON p.id = c.project_id
-  WHERE p.archived = 0 AND m.hidden = 0 AND (instr(cf(m.text_ru), cf(:q)) > 0 OR instr(cf(m.text_en), cf(:q)) > 0)
+  WHERE p.archived = 0 AND c.archived = 0 AND t.archived = 0 AND m.hidden = 0
+    AND (instr(cf(m.text_ru), cf(:q)) > 0 OR instr(cf(m.text_en), cf(:q)) > 0)
 UNION ALL
 SELECT 'feed', p.id, c.id, f.thread_id, f.id, f.text_ru, f.text_en, f.created_at FROM feed f
   JOIN chats c ON c.id = f.chat_id JOIN projects p ON p.id = c.project_id
-  WHERE p.archived = 0 AND (instr(cf(f.text_ru), cf(:q)) > 0 OR instr(cf(f.text_en), cf(:q)) > 0)
+  WHERE p.archived = 0 AND c.archived = 0 AND (instr(cf(f.text_ru), cf(:q)) > 0 OR instr(cf(f.text_en), cf(:q)) > 0)
 UNION ALL
 SELECT 'task', p.id, c.id, t.thread_id, t.id, t.title, NULL, t.updated_at FROM tasks t
   JOIN chats c ON c.id = t.chat_id JOIN projects p ON p.id = c.project_id
-  WHERE p.archived = 0 AND instr(cf(t.title), cf(:q)) > 0
+  WHERE p.archived = 0 AND c.archived = 0 AND instr(cf(t.title), cf(:q)) > 0
 UNION ALL
 SELECT 'brief', p.id, NULL, NULL, p.id, p.brief_ru, NULL, '' FROM projects p
   WHERE p.archived = 0 AND instr(cf(p.brief_ru), cf(:q)) > 0
 UNION ALL
 SELECT 'brief', p.id, c.id, NULL, c.id, c.brief_ru, NULL, c.created_at FROM chats c
-  JOIN projects p ON p.id = c.project_id WHERE p.archived = 0 AND instr(cf(c.brief_ru), cf(:q)) > 0
+  JOIN projects p ON p.id = c.project_id WHERE p.archived = 0 AND c.archived = 0 AND instr(cf(c.brief_ru), cf(:q)) > 0
 ORDER BY 8 DESC, 5 DESC LIMIT :limit
 """
-_LIVE_CHATS = "SELECT c.id FROM chats c JOIN projects p ON p.id = c.project_id WHERE p.archived = 0"
+_LIVE_CHATS = "SELECT c.id FROM chats c JOIN projects p ON p.id = c.project_id WHERE p.archived = 0 AND c.archived = 0"
 
 
 def _set_clause(fields: dict, allowed: set[str]) -> str:
@@ -284,8 +303,12 @@ class Store:
     def __init__(self, db_path: Path):
         self._lock = threading.Lock()
         self._db = sqlite3.connect(db_path, check_same_thread=False)
+        self._db.execute("PRAGMA busy_timeout = 5000")
         self._db.create_function("cf", 1, lambda t: t.casefold() if isinstance(t, str) else t, deterministic=True)
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        if version > VERSION:
+            self._db.close()
+            raise RuntimeError(f"Database schema v{version} is newer than supported v{VERSION}.")
         if version == 1:  # v1 had the agent on the channel: no automatic merge, keep a copy and start clean
             shutil.copy2(db_path, Path(str(db_path) + ".v1.bak"))
             with self._db:
@@ -313,6 +336,18 @@ class Store:
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
             self._db.execute(f"PRAGMA user_version = {VERSION}")
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._db.execute("PRAGMA journal_mode = WAL")
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def __enter__(self) -> "Store":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
     def _q(self, sql: str, args=()) -> list[tuple]:
         with self._lock, self._db:
@@ -351,6 +386,7 @@ class Store:
                 self._delete_chat_rows(chat_id)
             for table in ("bookmarks", "attachments"):
                 self._db.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+            self._db.execute("DELETE FROM settings WHERE key = ?", (f"commands:{project_id}",))
             self._db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
     def project_by_path(self, path: Path) -> Project | None:
@@ -438,6 +474,8 @@ class Store:
     def _delete_thread_rows(self, thread_id: int) -> None:  # caller holds the lock and the transaction
         for table in ("messages", "tasks", "feed"):
             self._db.execute(f"DELETE FROM {table} WHERE thread_id = ?", (thread_id,))
+        self._db.execute("UPDATE threads SET continued_in = NULL WHERE continued_in = ?", (thread_id,))
+        self._db.execute("DELETE FROM settings WHERE key = ?", (f"handoff_not_now:{thread_id}",))
         self._db.execute("DELETE FROM threads WHERE id = ?", (thread_id,))
 
     def _drop_orphan_attachments(self) -> None:  # rows only: the copied files stay in the project folder
@@ -626,9 +664,31 @@ class Store:
         return [Attachment(*r) for r in self._q(f"SELECT {_ATTACH_COLS} FROM attachments WHERE message_id = ? "
                                                 "ORDER BY id", (message_id,))]
 
+    def attachments_for_thread(self, thread_id: int) -> dict[int, list[Attachment]]:
+        """Batch lookup for every message of a thread: avoids N+1 queries when opening long threads."""
+        out: dict[int, list[Attachment]] = {}
+        rows = self._q(f"SELECT a.id, a.project_id, a.path_rel, a.name, a.kind, a.message_id, a.feed_id "
+                       "FROM attachments a JOIN messages m ON m.id = a.message_id "
+                       "WHERE m.thread_id = ? ORDER BY a.id", (thread_id,))
+        for r in rows:
+            att = Attachment(*r)
+            out.setdefault(att.message_id, []).append(att)
+        return out
+
     def attachments_for_feed(self, feed_id: int) -> list[Attachment]:
         return [Attachment(*r) for r in self._q(f"SELECT {_ATTACH_COLS} FROM attachments WHERE feed_id = ? "
                                                 "ORDER BY id", (feed_id,))]
+
+    def attachments_for_chat_feeds(self, chat_id: int) -> dict[int, list[Attachment]]:
+        """Batch lookup for every feed item of a chat: avoids N+1 queries on refresh."""
+        out: dict[int, list[Attachment]] = {}
+        rows = self._q(f"SELECT a.id, a.project_id, a.path_rel, a.name, a.kind, a.message_id, a.feed_id "
+                       "FROM attachments a JOIN feed f ON f.id = a.feed_id "
+                       "WHERE f.chat_id = ? ORDER BY a.id", (chat_id,))
+        for r in rows:
+            att = Attachment(*r)
+            out.setdefault(att.feed_id, []).append(att)
+        return out
 
     def has_attachments(self, project_id: int) -> bool:
         return bool(self._q("SELECT 1 FROM attachments WHERE project_id = ? LIMIT 1", (project_id,)))

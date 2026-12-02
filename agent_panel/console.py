@@ -30,9 +30,17 @@ def set_app_id(app_id: str, shell32=None) -> None:
     shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
 
 
-def redirect_output(log_path: Path) -> None:
+MAX_LOG_BYTES = 5 * 1024 * 1024
+
+
+def redirect_output(log_path: Path, max_bytes: int = MAX_LOG_BYTES) -> None:
     """pythonw has no stdout/stderr: send errors to a log file instead of losing them."""
     if sys.stderr is not None:
         return
-    log = open(log_path, "a", encoding="utf-8", buffering=1)  # stays open for the whole run
+    try:
+        if log_path.is_file() and log_path.stat().st_size >= max_bytes:
+            log_path.replace(log_path.with_name(log_path.name + ".1"))
+        log = open(log_path, "a", encoding="utf-8", buffering=1)  # stays open for the whole run
+    except OSError:
+        return
     sys.stdout = sys.stderr = log

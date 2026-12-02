@@ -1,5 +1,6 @@
 """Input line: Russian text -> (translation preview) -> English sent to the agent. Files and images dropped or
 pasted (Ctrl+V) are attached: copied into the project at once and shown as chips above the field."""
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal
@@ -22,6 +23,27 @@ ONLY_FILES = "(see attached files)"  # the order when Master sends files without
 # a click opens only these with their usual program; anything else (.py, .bat, .exe, .lnk…) shows its folder:
 # opening a script or a program would run it
 SAFE_TO_OPEN = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".txt", ".md", ".log", ".pdf", ".json", ".csv"}
+_THUMB_CACHE: OrderedDict[tuple[str, int, int], QPixmap] = OrderedDict()
+_THUMB_LIMIT = 128
+
+
+def _cached_thumb(path: Path, size: int) -> QPixmap:
+    try:
+        key = (str(path), size, path.stat().st_mtime_ns)
+    except OSError:
+        return QPixmap()
+    cached = _THUMB_CACHE.get(key)
+    if cached is not None:
+        _THUMB_CACHE.move_to_end(key)
+        return cached
+    pixmap = QPixmap(str(path))
+    if not pixmap.isNull() and max(pixmap.width(), pixmap.height()) > size:
+        pixmap = pixmap.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    if not pixmap.isNull():
+        _THUMB_CACHE[key] = pixmap
+        if len(_THUMB_CACHE) > _THUMB_LIMIT:
+            _THUMB_CACHE.popitem(last=False)
+    return pixmap
 
 
 class AttachmentChip(QFrame):
@@ -35,15 +57,14 @@ class AttachmentChip(QFrame):
         self.setObjectName("AttachmentChip")
         self.setProperty("kind", kind)
         self.setToolTip(path_rel)
+        self._root = root
         self._path = root / path_rel
         self._opens = not removable
         thumb = QLabel()
         thumb.setObjectName("AttachmentThumb")
-        pixmap = QPixmap(str(self._path)) if kind == "image" else QPixmap()
+        pixmap = _cached_thumb(self._path, size) if kind == "image" else QPixmap()
         if pixmap.isNull():
             pixmap = theme.icon("image" if kind == "image" else "file").pixmap(24, 24)
-        elif max(pixmap.width(), pixmap.height()) > size:
-            pixmap = pixmap.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         thumb.setPixmap(pixmap)
         label = QLabel(name)
         label.setObjectName("AttachmentName")
@@ -63,8 +84,13 @@ class AttachmentChip(QFrame):
 
     def mouseReleaseEvent(self, event) -> None:
         if self._opens and event.button() == Qt.LeftButton:
-            target = self._path if self._path.suffix.lower() in SAFE_TO_OPEN else self._path.parent
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+            try:
+                inside = self._path.resolve().is_relative_to(self._root.resolve())
+            except OSError:
+                inside = False
+            if inside:
+                target = self._path if self._path.suffix.lower() in SAFE_TO_OPEN else self._path.parent
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
         super().mouseReleaseEvent(event)
 
 
@@ -145,11 +171,17 @@ class Composer(QWidget):
         self.send_as_is_button.setObjectName("SendAsIsButton")
         self.send_as_is_button.setToolTip("Send without translation")
         self.send_as_is_button.clicked.connect(self.send_as_is)
+        self.back_button = QPushButton("Back")
+        self.back_button.setObjectName("BackToRussianButton")
+        self.back_button.setToolTip("Return to your Russian text to edit it")
+        self.back_button.clicked.connect(self.cancel_review)
+        self.back_button.hide()
         self.stop_button = QPushButton("Stop")
         self.stop_button.setIcon(theme.icon("stop"))
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_requested)
         QShortcut(QKeySequence("Ctrl+Return"), self.edit, activated=self.send)
+        QShortcut(QKeySequence("Ctrl+Enter"), self.edit, activated=self.send)
         self.completer = QCompleter(self)
         self.completer.setWidget(self.edit)
         self.completer.setCaseSensitivity(Qt.CaseInsensitive)
@@ -184,7 +216,7 @@ class Composer(QWidget):
         self.attachment_bar.hide()
 
         buttons = QVBoxLayout()
-        for b in (self.send_button, self.send_as_is_button, self.stop_button):
+        for b in (self.send_button, self.back_button, self.send_as_is_button, self.stop_button):
             buttons.addWidget(b)
         row = QHBoxLayout()
         row.addWidget(self.preview_button)
@@ -213,7 +245,9 @@ class Composer(QWidget):
         if mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()):
             self.attach_paths([Path(u.toLocalFile()) for u in mime.urls() if u.isLocalFile()])
         elif mime.hasImage():
-            self._attach(lambda root, now: save_clipboard_image(root, mime.imageData(), now))
+            img = mime.imageData()
+            if img is not None and hasattr(img, "save"):
+                self._attach(lambda root, now: save_clipboard_image(root, img, now))
 
     def attach_paths(self, paths: list[Path]) -> None:
         """Each file is copied now; what fails gets a hint, the rest is attached."""
@@ -289,9 +323,18 @@ class Composer(QWidget):
             self._emit_send(text, text)
 
     def send_as_is(self) -> None:
-        text = self._text()
-        if text and self.mode != "translating" and not self._blocked(text):
+        if self.mode == "translating":
+            return
+        text = self._original_ru if self.mode == "review_en" else self._text()
+        if text and not self._blocked(text):
             self._emit_send(text, text)
+
+    def cancel_review(self) -> None:
+        """Leaves review_en mode and restores the Russian original in the editor."""
+        if self.mode != "review_en":
+            return
+        self.edit.setPlainText(self._original_ru)
+        self._set_mode("edit_ru")
 
     def set_translation(self, text_en: str) -> None:
         if self.mode != "translating":
@@ -317,9 +360,10 @@ class Composer(QWidget):
         self.stop_button.setEnabled(busy)
 
     def _send_original(self) -> None:
-        if not self._blocked(self._original_ru):
+        text = self._text() or self._original_ru
+        if text and not self._blocked(text):
             self.failure_bar.hide()
-            self._emit_send(self._original_ru, self._original_ru)
+            self._emit_send(text, text)
 
     def completion_items(self) -> list[str]:
         if self.completion_prefix().startswith("/"):
@@ -352,9 +396,11 @@ class Composer(QWidget):
 
     def insert_completion(self, item: str) -> None:
         cursor = self.edit.textCursor()
+        cursor.beginEditBlock()
         for _ in self.completion_prefix():
             cursor.deletePreviousChar()
         cursor.insertText(item.split()[0] + " ")
+        cursor.endEditBlock()
         self.edit.setTextCursor(cursor)
         self.completer.popup().hide()
 
@@ -395,4 +441,5 @@ class Composer(QWidget):
     def _set_mode(self, mode: Mode) -> None:
         self.mode = mode
         self.edit.setReadOnly(mode == "translating")
+        self.back_button.setVisible(mode == "review_en")
         self.send_button.setText({"edit_ru": "Send", "translating": "Translating…", "review_en": "Send English"}[mode])

@@ -1,4 +1,5 @@
 """Project bookmarks: project folders, files and web links in the chat header."""
+from pathlib import Path
 import re
 
 from PySide6.QtCore import QUrl, Signal
@@ -12,23 +13,35 @@ from .theme import Theme
 
 HINT = "Only web links and files can be bookmarked."
 _SCHEMES = ("http", "https", "file")
-_LOCAL = re.compile(r"^([a-zA-Z]:[\\/]|\\\\|/)")  # E:\…, E:/…, \\server\…, /…
+_LOCAL = re.compile(r"^([a-zA-Z]:[\\/]|/(?!/))")  # E:\…, E:/…, /… (no UNC \\server\…)
+_EXEC_EXT = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+             ".msi", ".msp", ".scr", ".pif", ".lnk", ".hta", ".reg", ".cpl"}
 
 
 def to_url(target: str) -> QUrl | None:
-    """A local path or an http/https/file link; anything else (javascript:, cmd:, ftp:…) is None."""
+    """A local path or an http/https/file link; anything else (javascript:, cmd:, ftp:, UNC…) is None."""
     target = target.strip()
     if not target:
         return None
     if _LOCAL.match(target):
         return QUrl.fromLocalFile(target)
     url = QUrl(target)
-    return url if url.isValid() and url.scheme().lower() in _SCHEMES else None
+    if not (url.isValid() and url.scheme().lower() in _SCHEMES):
+        return None
+    if url.scheme().lower() == "file" and url.host() not in ("", "localhost"):
+        return None  # disallow remote file://server/… UNC links
+    return url
 
 
 def open_target(target: str) -> bool:
     url = to_url(target)
-    return url is not None and QDesktopServices.openUrl(url)
+    if url is None:
+        return False
+    if url.isLocalFile():
+        path = Path(url.toLocalFile())
+        if path.suffix.lower() in _EXEC_EXT:
+            url = QUrl.fromLocalFile(str(path.parent))  # never execute scripts/programs directly
+    return QDesktopServices.openUrl(url)
 
 
 class BookmarkDialog(QDialog):

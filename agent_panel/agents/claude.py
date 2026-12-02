@@ -10,7 +10,7 @@ from .base import AgentSession, Decision
 from .models import Choice
 from .events import (AgentFailed, AgentText, BackgroundDone, BackgroundProgress, BackgroundStarted, CommandsAvailable,
                      Notice, PermissionAsked, SessionStarted, ToolUse, TurnDone, commands_from_server_info,
-                     tool_summary)
+                     permission_key, permission_summary, tool_summary)
 
 SYSTEM_APPEND = (
     "Always respond in English. The user reads your replies through a local translator, so write every reply "
@@ -52,7 +52,8 @@ def claude_message_to_events(thread_id: int, msg) -> list:
         u = msg.usage or {}
         tokens_in = (sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
                                                   "cache_read_input_tokens")) if u else None)
-        out.append(TurnDone(thread_id, tokens_in, u.get("output_tokens"), msg.total_cost_usd))
+        out.append(TurnDone(thread_id, tokens_in, u.get("output_tokens"), msg.total_cost_usd,
+                            failed=bool(msg.is_error)))
         return out
     return []
 
@@ -71,6 +72,7 @@ class ClaudeSession(AgentSession):
         self._turns = 0  # sent but not finished
         self._count_lock = threading.Lock()
         self._stopping = False
+        self._closed = False
         self._ev_loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._turn_lock: asyncio.Lock | None = None
@@ -79,6 +81,8 @@ class ClaudeSession(AgentSession):
     # ------------------------------------------------------------ public, called from the Qt thread
 
     def send(self, text_en: str) -> None:
+        if self._closed:
+            return
         with self._count_lock:
             self._turns += 1
             self._busy = True
@@ -90,25 +94,37 @@ class ClaudeSession(AgentSession):
                 self._choice, self._new_client = choice, True
 
     def answer_permission(self, request_id: str, decision: Decision) -> None:
-        self._loop().call_soon_threadsafe(self._resolve, request_id, decision)
+        if self._closed or self._ev_loop is None:
+            return
+        self._ev_loop.call_soon_threadsafe(self._resolve, request_id, decision)
 
     def stop_background(self, task_id: str) -> None:
-        asyncio.run_coroutine_threadsafe(self._stop_task(task_id), self._loop())
+        if self._closed or self._ev_loop is None:
+            return
+        asyncio.run_coroutine_threadsafe(self._stop_task(task_id), self._ev_loop)
 
     def stop_turn(self) -> None:
-        if self._busy:
-            asyncio.run_coroutine_threadsafe(self._interrupt(), self._loop())
+        if not self._closed and self._busy and self._ev_loop is not None:
+            asyncio.run_coroutine_threadsafe(self._interrupt(), self._ev_loop)
 
     def close(self) -> None:
-        if self._ev_loop is None:
+        self._closed = True
+        loop, self._ev_loop = self._ev_loop, None
+        thread, self._thread = self._thread, None
+        if loop is None:
             return
         try:
-            asyncio.run_coroutine_threadsafe(self._shutdown(), self._ev_loop).result(timeout=10)
+            asyncio.run_coroutine_threadsafe(self._shutdown(), loop).result(timeout=10)
         except Exception:
             pass  # closing anyway
-        self._ev_loop.call_soon_threadsafe(self._ev_loop.stop)
-        self._thread.join(timeout=5)
-        self._ev_loop = None
+        loop.call_soon_threadsafe(loop.stop)
+        if thread is not None:
+            thread.join(timeout=5)
+        if thread is None or not thread.is_alive():
+            try:
+                loop.close()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------ loop thread
 
@@ -148,6 +164,12 @@ class ClaudeSession(AgentSession):
                     await client.connect()
                     self._client = client
                     await self._emit_commands(client)
+                if self._stopping:
+                    self._finish_turn()
+                    finished = True
+                    self.event.emit(Notice(self.thread_id, "Stopped."))
+                    self.event.emit(TurnDone(self.thread_id, None, None, None, stopped=True))
+                    return
                 await self._client.query(text)
                 async for msg in self._client.receive_response():
                     for e in claude_message_to_events(self.thread_id, msg):
@@ -158,6 +180,9 @@ class ClaudeSession(AgentSession):
                         if isinstance(e, AgentFailed) and self._stopping:
                             e = Notice(self.thread_id, "Stopped.")
                         if isinstance(e, TurnDone):  # state first, so `busy` is already right when TurnDone arrives
+                            if self._stopping:
+                                e = TurnDone(e.thread_id, e.tokens_in, e.tokens_out, e.cost_usd,
+                                             failed=False, stopped=True)
                             self._finish_turn()
                             finished = True
                         self.event.emit(e)
@@ -165,7 +190,11 @@ class ClaudeSession(AgentSession):
                 await self._drop_client()
                 self._finish_turn()  # state first, so `busy` is already right when the failure arrives
                 finished = True
-                self.event.emit(AgentFailed(self.thread_id, f"{type(e).__name__}: {e}"))
+                if self._stopping:
+                    self.event.emit(Notice(self.thread_id, "Stopped."))
+                    self.event.emit(TurnDone(self.thread_id, None, None, None, stopped=True))
+                else:
+                    self.event.emit(AgentFailed(self.thread_id, f"{type(e).__name__}: {e}"))
             finally:
                 if not finished:
                     self._finish_turn()
@@ -219,15 +248,15 @@ class ClaudeSession(AgentSession):
             self._busy = self._turns > 0
 
     async def _can_use_tool(self, tool_name: str, tool_input: dict, context):
-        # "Allow in this chat" covers this exact command or file, not every later use of the tool.
-        key = (tool_name, tool_summary(tool_input, limit=None))
+        # "Allow in this chat" covers this exact tool invocation (all arguments), never arbitrary other arguments.
+        key = permission_key(tool_name, tool_input)
         if key in self._allowed_in_chat:
             return sdk.PermissionResultAllow(updated_input=tool_input)
         request_id = getattr(context, "tool_use_id", None) or uuid.uuid4().hex
         fut = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
-        # The card shows the full command: Master must see everything he allows.
-        self.event.emit(PermissionAsked(self.thread_id, request_id, tool_name, tool_summary(tool_input, limit=None)))
+        # The card shows the full invocation: Master must see everything he allows.
+        self.event.emit(PermissionAsked(self.thread_id, request_id, tool_name, permission_summary(tool_input)))
         try:
             decision = await fut
         finally:

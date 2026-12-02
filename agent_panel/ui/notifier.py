@@ -33,6 +33,10 @@ class Notifier(QObject):
         self._last = thread_id
         self.tray.showMessage(title, body, QSystemTrayIcon.Information, 8000)
 
+    def close(self) -> None:
+        """Hide the tray icon before exit so Windows does not leave a ghost icon in the notification area."""
+        self.tray.hide()
+
     def _clicked(self) -> None:
         if self._last is not None:
             self.open_requested.emit(self._last)

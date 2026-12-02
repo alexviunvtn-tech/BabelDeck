@@ -1,4 +1,5 @@
 """Events an agent session sends to the panel. All carry thread_id so they land in the right thread."""
+import json
 from dataclasses import dataclass
 
 from .models import Choice
@@ -38,6 +39,8 @@ class TurnDone:
     tokens_in: int | None
     tokens_out: int | None
     cost_usd: float | None
+    failed: bool = False
+    stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,3 +114,30 @@ def tool_summary(tool_input: dict, limit: int | None = 120) -> str:
         return text
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def permission_key(tool_name: str, tool_input: dict) -> tuple[str, str]:
+    """Canonical cache key for 'Allow in this chat': covers every parameter of the tool call."""
+    return tool_name, json.dumps(tool_input or {}, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def permission_summary(tool_input: dict) -> str:
+    """Full text for PermissionCard: single-string calls show the string as is; multi-param calls show all params."""
+    if not tool_input:
+        return ""
+    if len(tool_input) == 1:
+        val = next(iter(tool_input.values()))
+        if isinstance(val, str):
+            return val
+    primary = None
+    for key in ("command", "CommandLine", "file_path", "Path", "path", "pattern", "url", "query"):
+        if isinstance(tool_input.get(key), str):
+            primary = key
+            break
+    lines = [tool_input[primary]] if primary is not None else []
+    for k, v in tool_input.items():
+        if k == primary:
+            continue
+        rendered = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+        lines.append(f"{k}: {rendered}")
+    return "\n".join(lines)

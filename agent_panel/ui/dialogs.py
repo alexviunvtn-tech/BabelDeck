@@ -135,7 +135,7 @@ class NewThreadDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("NewThreadDialog")
         self._defaults, self._agy_models = defaults, agy_models
-        self.picker = ChoicePicker()
+        self.picker = ChoicePicker(parent=self)
         self.setWindowTitle("New thread")
         self.agent_combo = QComboBox()
         for label, agent in AGENTS:
@@ -204,7 +204,11 @@ class SettingsDialog(QDialog):
         self.handoff_spin = QSpinBox()
         self.handoff_spin.setObjectName("HandoffAfter")
         self.handoff_spin.setRange(0, 1000)
-        self.handoff_spin.setValue(int(store.get_setting("handoff_after", "40") or 0))
+        try:
+            handoff_val = int(store.get_setting("handoff_after", "40") or 0)
+        except ValueError:
+            handoff_val = 40
+        self.handoff_spin.setValue(max(0, min(1000, handoff_val)))
         self.handoff_spin.setToolTip("Messages in a thread (yours and the agent's) before the panel suggests "
                                      "Continue in new thread. 0 turns the hint off.")
         if installed is None:
@@ -228,9 +232,9 @@ class SettingsDialog(QDialog):
         translation_form = QFormLayout(translation)
         translation_form.addRow("Your messages (ru → en)", self.engine_ru_en)
         translation_form.addRow("Agent replies (en → ru)", self.engine_en_ru)
-        self.claude_picker = ChoicePicker("DefaultClaudeModel", "DefaultClaudeEffort")
+        self.claude_picker = ChoicePicker("DefaultClaudeModel", "DefaultClaudeEffort", parent=self)
         self.claude_picker.fill("claude", default_choice(store, "claude"), [])
-        self.agy_picker = ChoicePicker("DefaultAgyModel", "DefaultAgyEffort")
+        self.agy_picker = ChoicePicker("DefaultAgyModel", "DefaultAgyEffort", parent=self)
         self.agy_picker.fill("agy", default_choice(store, "agy"), self._agy_catalog.models())
         refresh = QPushButton("Refresh Antigravity models")
         refresh.setObjectName("RefreshAgyModels")

@@ -68,13 +68,29 @@ def prepare(project_root: Path, src: Path, now: datetime) -> tuple[str, str, str
     root, real = project_root.resolve(), src.resolve()
     if real.is_relative_to(root):
         return _rel(root, real), name, _kind(name)
+    path: Path | None = None
     try:
         with open(src, "rb") as source:
             path, target = _new_file(project_root, name, now)
-            with target:
-                while chunk := source.read(1 << 20):
-                    target.write(chunk)
+            copied = 0
+            try:
+                with target:
+                    while chunk := source.read(1 << 20):
+                        copied += len(chunk)
+                        if copied > MAX_BYTES:
+                            raise AttachError(f"{name} is larger than 200 MB.")
+                        try:
+                            target.write(chunk)
+                        except OSError:
+                            raise AttachError("Can't write to the project folder.") from None
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+    except AttachError:
+        raise
     except OSError:
+        if path is not None:
+            path.unlink(missing_ok=True)
         raise AttachError(f"Can't read {name}.") from None
     return _rel(root, path.resolve()), name, _kind(name)
 

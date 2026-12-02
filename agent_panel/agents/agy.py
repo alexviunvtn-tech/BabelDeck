@@ -72,12 +72,15 @@ class AgyStream:
         for d in r.get("denied_actions") or []:
             out.append(Notice(self.thread_id, f"agy denied \"{d.get('action')}\" ({d.get('display_name')}): headless "
                                             f"mode only allows actions listed in permissions.allow of agy settings."))
-        if r.get("status") == "ERROR":
-            if r.get("finished_reason") == "interrupted":
+        is_error = r.get("status") == "ERROR"
+        is_stopped = is_error and r.get("finished_reason") == "interrupted"
+        if is_error:
+            if is_stopped:
                 out.append(Notice(self.thread_id, "Stopped."))
             else:
                 out.append(AgentFailed(self.thread_id, r.get("error") or "agy turn failed"))
-        out.append(TurnDone(self.thread_id, self._tokens_in or None, self._tokens_out or None, None))
+        out.append(TurnDone(self.thread_id, self._tokens_in or None, self._tokens_out or None, None,
+                            failed=is_error and not is_stopped, stopped=is_stopped))
         self._tokens_in = self._tokens_out = 0
         self.turn_finished = True
         return out
@@ -98,11 +101,14 @@ class AgySession(AgentSession):
         self._stopping = False
 
     def send(self, text_en: str) -> None:
+        emit: list = []
         with self._lock:
             self._queue.append(text_en)
             self._busy = True
             if not self._in_turn:
-                self._start_next()
+                emit = self._drain_queue()
+        for e in emit:
+            self.event.emit(e)
 
     def set_choice(self, choice: Choice) -> None:
         """agy takes the model only at start: the process is replaced, `--conversation` keeps the talk."""
@@ -125,7 +131,10 @@ class AgySession(AgentSession):
             if self._in_turn and self._proc is not None:
                 self._stopping = True
                 # Closing stdin does not stop a turn; CTRL_BREAK does (the process then exits).
-                self._proc.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
+                try:
+                    self._proc.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
+                except OSError:
+                    pass
 
     def close(self) -> None:
         with self._lock:
@@ -136,26 +145,39 @@ class AgySession(AgentSession):
                 proc.stdin.close()
             except OSError:
                 pass
-            proc.kill()
-            proc.wait(timeout=10)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     # ------------------------------------------------------------ internals (called with self._lock held)
 
-    def _start_next(self) -> None:
-        text = self._queue.popleft()
-        try:
-            if self._proc is None:
-                self._spawn()
-            line = json.dumps({"event": "user", "message": {"role": "user", "content": PROMPT_PREFIX + text}})
-            self._proc.stdin.write(line + "\n")
-            self._proc.stdin.flush()
-            self._in_turn = True
-            self._stopping = False
-            self.turn_choice = self._choice
-        except OSError as e:  # binary missing, or the process died before we wrote
-            self._proc = None
-            self._after_turn()  # state first, so `busy` is already right when the failure arrives
-            self.event.emit(AgentFailed(self.thread_id, f"Cannot run agy: {e}"))
+    def _drain_queue(self) -> list:
+        """Starts the next queued turn; collects failures without emitting while self._lock is held."""
+        emit: list = []
+        while self._queue:
+            text = self._queue.popleft()
+            try:
+                if self._proc is None:
+                    self._spawn()
+                line = json.dumps({"event": "user", "message": {"role": "user", "content": PROMPT_PREFIX + text}})
+                self._proc.stdin.write(line + "\n")
+                self._proc.stdin.flush()
+                self._in_turn = True
+                self._stopping = False
+                self.turn_choice = self._choice
+                return emit
+            except OSError as e:  # binary missing, or the process died before we wrote
+                self._proc = None
+                self._in_turn = False
+                self._stopping = False
+                emit.append(AgentFailed(self.thread_id, f"Cannot run agy: {e}"))
+        self._busy = False
+        return emit
 
     def _drop_proc(self) -> None:
         """Ends the live process; its reader sees it is no longer ours and stays quiet. No wait: we hold the lock."""
@@ -165,7 +187,10 @@ class AgySession(AgentSession):
                 proc.stdin.close()
             except OSError:
                 pass
-            proc.kill()
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
     def _spawn(self) -> None:
         m, e = self._choice.model, self._choice.effort
@@ -182,45 +207,49 @@ class AgySession(AgentSession):
         threading.Thread(target=self._read, args=(proc, stderr), daemon=True,
                          name=f"agy-thread-{self.thread_id}").start()
 
-    def _after_turn(self) -> None:
+    def _after_turn(self) -> list:
         self._in_turn = False
         if self._stopping and self._proc is not None:
-            return  # a stopped process exits next; queued turns start on a new one in _read
+            return []  # a stopped process exits next; queued turns start on a new one in _read
         self._stopping = False
         if self._restart:
             self._drop_proc()
         if self._queue:
-            self._start_next()
-        else:
-            self._busy = False
+            return self._drain_queue()
+        self._busy = False
+        return []
 
     def _read(self, proc: subprocess.Popen, stderr: collections.deque) -> None:
         stream = AgyStream(self.thread_id)
         for line in proc.stdout:
             choice = self.turn_choice  # before _after_turn below may start the next turn
             events = stream.feed(line)
+            extra: list = []
             if stream.turn_finished:  # state first, so `busy` is already right when TurnDone arrives
                 with self._lock:
                     if proc is self._proc:
-                        self._after_turn()
+                        extra = self._after_turn()
             for e in events:
                 if isinstance(e, AgentText):
                     e = AgentText(e.thread_id, e.text_en, choice)
                 if isinstance(e, SessionStarted):
-                    self.session_id = e.session_id
+                    with self._lock:
+                        self.session_id = e.session_id
+                self.event.emit(e)
+            for e in extra:
                 self.event.emit(e)
         code = proc.wait()
+        emit: list = []
         with self._lock:
             if proc is not self._proc:
                 return  # closed on purpose
             self._proc = None
-            event = None
             if self._in_turn:
                 if self._stopping:
-                    event = Notice(self.thread_id, "Stopped.")
+                    emit.append(Notice(self.thread_id, "Stopped."))
                 else:
                     tail = " ".join(l.strip() for l in stderr if l.strip())[-300:]
-                    event = AgentFailed(self.thread_id, f"agy exited with code {code}. {tail}".strip())
-            self._after_turn()  # starts a queued turn on a new process, or clears `busy`
-            if event is not None:
-                self.event.emit(event)
+                    emit.append(AgentFailed(self.thread_id, f"agy exited with code {code}. {tail}".strip()))
+            emit += self._after_turn()  # starts a queued turn on a new process, or clears `busy`
+        for e in emit:
+            self.event.emit(e)

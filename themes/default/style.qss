@@ -91,6 +91,12 @@ QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 #ThreadStatus[status="done"] { color: {{colors.ok}}; }
 #DoneButton:enabled { border-color: {{colors.ok}}; }
 #ReturnButton:enabled { border-color: {{colors.warn}}; }
+#InTerminalBadge { background: {{colors.warn}}; color: {{colors.bg}}; border-radius: 4px; padding: 1px 6px; font-weight: bold; }
+#BackgroundCounter { border-color: {{colors.accent}}; color: {{colors.accent}}; padding: 3px 8px; }
+#BackgroundList { background: {{colors.panel_alt}}; border: 1px solid {{colors.border_strong}}; border-radius: {{radius}}px; padding: 6px; }
+#BackgroundStopButton { border-color: {{colors.error}}; padding: 2px 8px; }
+#HandoffBanner, #TerminalBanner, #TranslationFailureBar { background: {{colors.panel_alt}}; border-top: 1px solid {{colors.warn}}; padding: 4px 8px; }
+#HandoffContinueButton, #ResumeHereButton { border-color: {{colors.accent}}; }
 
 #BookmarkButton { background: transparent; border: none; color: {{colors.accent}}; padding: 2px 6px; }
 #BookmarkButton:hover { text-decoration: underline; }
@@ -125,11 +131,21 @@ QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 #ComposerHint { color: {{colors.warn}}; padding: 2px 6px; }
 #ErrorLine { color: {{colors.error}}; border-left: 3px solid {{colors.error}}; padding-left: 6px; }
 #TokenLabel { color: {{colors.text_dim}}; }
-#ShowOriginalButton { background: transparent; border: none; color: {{colors.accent}}; padding: 0; }
+#ShowOriginalButton, #TranslateButton { background: transparent; border: none; color: {{colors.accent}}; padding: 0; }
+#ImportedLabel { color: {{colors.text_dim}}; font-style: italic; padding: 2px 4px; }
 
 /* ---- composer ---- */
 #Composer { background: {{colors.panel}}; border-top: 1px solid {{colors.border}}; }
-#SendAsIsButton { color: {{colors.text_dim}}; }
+#SendAsIsButton, #BackToRussianButton { color: {{colors.text_dim}}; }
+#AttachmentBar { background: transparent; }
+#AttachmentChip { background: {{colors.panel_alt}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; }
+#AttachmentChip:hover { border-color: {{colors.accent}}; }
+#RemoveAttachmentButton { background: transparent; border: none; color: {{colors.text_dim}}; padding: 0 4px; }
+#RemoveAttachmentButton:hover { color: {{colors.error}}; }
+
+/* ---- import & tasks hints ---- */
+#ImportWarning, #ImportMayBeOpen, #TasksHint { color: {{colors.warn}}; }
+#ImportAlready, #ImportStatus { color: {{colors.text_dim}}; }
 
 /* ---- permission card ---- */
 #PermissionCard { background: {{colors.panel_alt}}; border: 1px solid {{colors.warn}}; border-radius: {{radius}}px; }

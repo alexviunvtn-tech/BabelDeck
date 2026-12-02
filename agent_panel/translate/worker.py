@@ -39,9 +39,15 @@ class TranslationWorker(QObject):
         """Queued like a job: the running job finishes on the old translator, the next one uses the new."""
         self._jobs.put((_SWAP, translator))
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout_ms: int = 5000) -> None:
+        # Drop queued translations so app exit never stalls for minutes behind pending CPU LLM jobs.
+        while True:
+            try:
+                self._jobs.get_nowait()
+            except queue.Empty:
+                break
         self._jobs.put(_STOP)
-        self._thread.wait()
+        self._thread.wait(timeout_ms)
 
     def _run(self) -> None:
         while (job := self._jobs.get()) is not _STOP:

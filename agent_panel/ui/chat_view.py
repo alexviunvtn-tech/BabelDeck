@@ -109,8 +109,10 @@ class ThreadView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self._scroll)
 
-    def show_messages(self, messages: list[Message]) -> None:
+    def show_messages(self, messages: list[Message],
+                      attachments_by_message: dict[int, list[Attachment]] | None = None) -> None:
         for w in self._items.values():
+            w.setParent(None)
             w.deleteLater()
         self._items.clear()
         if self._imported_label is not None:
@@ -118,9 +120,10 @@ class ThreadView(QWidget):
             self._imported_label.deleteLater()
             self._imported_label = None
         for m in messages:
-            self.append(m)
+            files = attachments_by_message.get(m.id, ()) if attachments_by_message is not None else None
+            self.append(m, files)
 
-    def append(self, m: Message) -> None:
+    def append(self, m: Message, files: list[Attachment] | None = None) -> None:
         if m.imported and self._imported_label is None:
             self._imported_label = QLabel("imported")
             self._imported_label.setObjectName("ImportedLabel")
@@ -130,7 +133,8 @@ class ThreadView(QWidget):
             w = _text_label(_LINE_NAMES[m.role], markdown=False)
             w.setText(m.text_ru or m.text_en or "")
         else:
-            w = _Bubble(m, self._theme, self._root, self._attachments(m.id) if self._root else [], self._translate)
+            att = files if files is not None else (self._attachments(m.id) if self._root else [])
+            w = _Bubble(m, self._theme, self._root, att, self._translate)
         self._items[m.id] = w
         self.append_widget(w)
 

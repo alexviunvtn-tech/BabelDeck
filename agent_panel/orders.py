@@ -16,8 +16,8 @@ HANDOFF_PROMPT = (
 )
 HANDOFF_TASK = "Continue the work described in the handoff note."
 
-_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-_REF = re.compile(r"(?<![\w#])#(\d+)\b")
+_CODE = re.compile(r"```.*?```|`[^`\n]*`|\b(?:https?|ftp|file)://\S+", re.S)
+_REF = re.compile(r"(?<![\w#])#([1-9]\d{0,4})\b")
 
 
 @dataclass(frozen=True)
@@ -46,10 +46,23 @@ def parse_order(text: str) -> Order:
     return Order(agent, tuple(refs), text)
 
 
-def strip_mention(text_en: str) -> str:
-    """Drops the agent's name the translator kept as the first word ('@claude', 'Claude,'); else text as is."""
+def strip_mention(text_en: str, agent: Agent | None = None, body_ru: str = "") -> str:
+    """Drops the agent's name the translator kept as the first word ('@claude', 'Claude,'); else text as is.
+    When agent and body_ru are given, avoids stripping a different agent's name or a legitimate sentence that
+    already began with the agent's name after the mention."""
     first, *rest = text_en.split(maxsplit=1) or [""]
-    return (rest[0] if rest else "") if first.lstrip("@").rstrip(",:;.!?").lower() in AGENT_ALIASES else text_en
+    cleaned = first.lstrip("@").rstrip(",:;.!?").lower()
+    if cleaned not in AGENT_ALIASES:
+        return text_en
+    if agent is not None and AGENT_ALIASES[cleaned] != agent:
+        return text_en
+    if not first.startswith("@") and body_ru:
+        body_first = (body_ru.split(maxsplit=1) or [""])[0].lstrip("@").rstrip(",:;.!?").lower()
+        if AGENT_ALIASES.get(body_first) == AGENT_ALIASES[cleaned]:
+            next_word = (rest[0].split(maxsplit=1) or [""])[0].lstrip("@").rstrip(",:;.!?").lower() if rest else ""
+            if AGENT_ALIASES.get(next_word) != AGENT_ALIASES[cleaned]:
+                return text_en
+    return rest[0] if rest else ""
 
 
 def check_refs(order: Order, store: Store, project_id: int) -> None:

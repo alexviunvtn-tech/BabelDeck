@@ -69,19 +69,21 @@ class ImportDialog(QDialog):
         self._manual: set[int] = set()  # session indexes whose Chat Master picked by hand
         self._total = 0
         self._running = False
+        self._scanning = False
+        self._scan_seq = 0
 
         self.collapse_button = QPushButton("Collapse all")
         self.collapse_button.setObjectName("ImportCollapseAll")
         self.collapse_button.setToolTip("Fold or unfold the sessions of every folder")
         self.collapse_button.clicked.connect(self.toggle_collapse)
-        rescan = QPushButton("Rescan")
-        rescan.setObjectName("ImportRescan")
-        rescan.setToolTip("Look for sessions on disk again")
-        rescan.clicked.connect(self.scan)
+        self.rescan_button = QPushButton("Rescan")
+        self.rescan_button.setObjectName("ImportRescan")
+        self.rescan_button.setToolTip("Look for sessions on disk again")
+        self.rescan_button.clicked.connect(self.scan)
         top = QHBoxLayout()
         top.addWidget(self.collapse_button)
         top.addStretch(1)
-        top.addWidget(rescan)
+        top.addWidget(self.rescan_button)
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("ImportTree")
@@ -123,7 +125,8 @@ class ImportDialog(QDialog):
         self._scanned.connect(self._on_scanned)
         workspace.import_progress.connect(self._on_progress)
         workspace.import_finished.connect(self._on_finished)
-        saved = _scan_from_json(store.get_setting(SCAN_KEY, ""), now()) if store.get_setting(SCAN_KEY, "") else None
+        raw_saved = store.get_setting(SCAN_KEY, "")
+        saved = _scan_from_json(raw_saved, now()) if raw_saved else None
         if saved is None:
             self.scan()  # the first time: nothing saved yet
         else:
@@ -136,8 +139,14 @@ class ImportDialog(QDialog):
 
     def scan(self) -> None:
         """Looks for sessions in the background; reading the history waits for Import."""
+        if self._scanning or self._running:
+            return
+        self._scanning = True
+        self._scan_seq += 1
+        seq = self._scan_seq
         self.status.setText("Scanning…")
         self.import_button.setEnabled(False)
+        self.rescan_button.setEnabled(False)
         now = self._now()
 
         def run():
@@ -146,7 +155,7 @@ class ImportDialog(QDialog):
             except Exception as e:  # a broken folder must not kill the dialog
                 found = [e]
             try:
-                self._scanned.emit([now, found])
+                self._scanned.emit([seq, now, found])
             except RuntimeError:  # the dialog is gone
                 pass
 
@@ -202,7 +211,11 @@ class ImportDialog(QDialog):
     # ------------------------------------------------------------ tree
 
     def _on_scanned(self, result: list) -> None:
-        at, found = result
+        seq, at, found = result
+        if seq != self._scan_seq:
+            return
+        self._scanning = False
+        self.rescan_button.setEnabled(not self._running)
         if not (found and isinstance(found[0], Exception)):
             self._store.set_setting(SCAN_KEY, _scan_to_json(at, found))
         self._fill(found)
@@ -211,7 +224,8 @@ class ImportDialog(QDialog):
         self.tree.blockSignals(True)
         self.tree.clear()
         self._manual.clear()
-        if found and isinstance(found[0], Exception):
+        scan_error = found and isinstance(found[0], Exception)
+        if scan_error:
             self.status.setText(f"Scan failed: {found[0]}")
             found = []
         want = norm_path(self._store.project(self._project_id).path) if self._project_id is not None else None
@@ -225,7 +239,7 @@ class ImportDialog(QDialog):
         self.collapse_button.setText("Collapse all")
         self._fit_columns()
         self.tree.blockSignals(False)
-        if not self.status.text().startswith("Scan failed"):
+        if not scan_error:
             self.status.setText(f"{len(self._sessions)} sessions" if self._sessions else "No sessions found.")
         self._fill_into()
         self._update()
@@ -344,8 +358,12 @@ class ImportDialog(QDialog):
                 self.into.blockSignals(False)
                 return
             self.into.blockSignals(True)
-            self.into.insertItem(self.into.count() - 1, title, title)
-            self.into.setCurrentIndex(self.into.count() - 2)
+            existing = self.into.findText(title, Qt.MatchFixedString)
+            if existing >= 0:
+                self.into.setCurrentIndex(existing)
+            else:
+                self.into.insertItem(self.into.count() - 1, title, title)
+                self.into.setCurrentIndex(self.into.count() - 2)
             self.into.blockSignals(False)
         self.into.setProperty("prev", self.into.currentIndex())
         for row in self._rows():
@@ -358,19 +376,25 @@ class ImportDialog(QDialog):
     def _update(self, *_args) -> None:
         checked = [r for r in self._rows() if r.checkState(0) == Qt.Checked and r.flags() & Qt.ItemIsEnabled]
         self.warning.setVisible(any(self.session_of(r).may_be_open for r in checked))
-        self.import_button.setEnabled(bool(checked) and not self._running and self.status.text() != "Scanning…")
+        self.import_button.setEnabled(bool(checked) and not self._running and not self._scanning)
 
     def _import(self) -> None:
         plan = self.plan()
-        if not plan or self._running:
+        if not plan or self._running or self._scanning:
             return
         self._running, self._total = True, len(plan)
         self.import_button.setEnabled(False)
+        self.rescan_button.setEnabled(False)
         self.progress.setRange(0, len(plan))
         self.progress.setValue(0)
         self.progress.show()
         self.status.setText("Importing…")
-        self._ws.import_sessions(plan)
+        if not self._ws.import_sessions(plan):
+            self._running = False
+            self.progress.hide()
+            self.rescan_button.setEnabled(True)
+            self.status.setText("Another import is already running.")
+            self._update()
 
     def _on_progress(self, done: int, _total: int) -> None:
         if self._running:
@@ -380,10 +404,25 @@ class ImportDialog(QDialog):
         if not self._running:
             return
         self._running = False
+        self.rescan_button.setEnabled(not self._scanning)
         if not problems:
             self.accept()
             return
+        self.progress.hide()
         self.status.setText(f"Imported {imported} of {self._total}. " + "; ".join(problems))
-        for row in self._rows():  # imported rows cannot be picked again; Rescan shows the new state
-            if row.checkState(0) == Qt.Checked:
+        self.tree.blockSignals(True)
+        for row in self._rows():  # disable rows that were imported so they cannot be picked again
+            s = self.session_of(row)
+            if self._store.thread_by_session(s.agent, s.session_id) is not None:
                 row.setCheckState(0, Qt.Unchecked)
+                row.setFlags(Qt.NoItemFlags)
+                combo = self._combo(row)
+                if combo is not None:
+                    combo.setEnabled(False)
+                note = QLabel("already in BabelDeck")
+                note.setObjectName("ImportAlready")
+                self.tree.setItemWidget(row, 3, note)
+            elif row.checkState(0) == Qt.Checked:
+                row.setCheckState(0, Qt.Unchecked)
+        self.tree.blockSignals(False)
+        self._update()

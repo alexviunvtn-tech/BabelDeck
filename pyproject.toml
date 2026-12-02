@@ -18,6 +18,9 @@ dev = ["pytest", "pytest-qt"]
 # CPU wheel only: install with --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu --only-binary llama-cpp-python
 llm = ["llama-cpp-python==0.3.38"]
 
+[project.gui-scripts]
+babeldeck = "agent_panel.app:main"
+
 [tool.setuptools.packages.find]
 include = ["agent_panel*"]
 

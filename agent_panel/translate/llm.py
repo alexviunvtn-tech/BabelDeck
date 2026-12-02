@@ -51,19 +51,22 @@ def build_llm_messages(style: Style, text: str, src: Lang, dst: Lang) -> list[di
     return [{"role": "user", "content": INSTRUCTION.format(src=NAMES[src], dst=NAMES[dst]) + "\n\n" + official}]
 
 
-def _is_chatter(paragraph: str, source: str) -> bool:
+def _is_chatter(paragraph: str, source: str, dst: Lang | None = None) -> bool:
     """A note, or a paragraph with no letter of the target language (an echo or a remark in the source language)."""
-    target = _LATIN if _CYRILLIC.search(source) else _CYRILLIC
+    if dst is not None:
+        target = _CYRILLIC if dst == "ru" else _LATIN
+    else:
+        target = _LATIN if _CYRILLIC.search(source) else _CYRILLIC
     return bool(_CHATTER.match(paragraph) or not target.search(placeholder_re().sub("", paragraph)))
 
 
-def clean_llm_output(raw: str, source: str) -> str:
+def clean_llm_output(raw: str, source: str, dst: Lang | None = None) -> str:
     out = raw.strip()
     if not _PREAMBLE.match(source):
         out = _PREAMBLE.sub("", out, count=1).strip()
     if "\n\n" not in source:  # the source is one line: extra paragraphs are its parts, or a note to drop
         paragraphs = [p.strip() for p in out.split("\n\n") if p.strip()]
-        keep = next((i for i, p in enumerate(paragraphs) if i and _is_chatter(p, source)), len(paragraphs))
+        keep = next((i for i, p in enumerate(paragraphs) if i and _is_chatter(p, source, dst)), len(paragraphs))
         out = " ".join(paragraphs[:keep])
     src = source.strip()
     if len(out) >= 2 and out[0] in _QUOTES and out[-1] == _QUOTES[out[0]] and not (src and src[0] in _QUOTES):
@@ -105,4 +108,4 @@ class LlamaTranslator:
         choice = out["choices"][0]
         if choice.get("finish_reason") == "length":  # cut off or looping: never deliver half a translation
             raise RuntimeError("The translation did not finish (too long or repeating).")
-        return clean_llm_output(choice["message"]["content"], text)
+        return clean_llm_output(choice["message"]["content"], text, dst)
