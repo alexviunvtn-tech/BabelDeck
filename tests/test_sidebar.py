@@ -80,7 +80,7 @@ def test_add_button_opens_new_project(qtbot, bar):
 def test_plus_requests_new_chat(qtbot, bar, store):
     game = store.projects()[0]
     plus = bar.project_row(game.id).findChild(QToolButton, "AddChatButton")
-    assert plus.toolTip() == "New chat" and plus.isHidden()  # shown while the mouse is over the row
+    assert plus.toolTip() == "New chat" and not plus.isHidden()  # always shown, not only on hover
     with qtbot.waitSignal(bar.add_chat_requested, timeout=1000) as sig:
         plus.click()
     assert sig.args == [game.id]

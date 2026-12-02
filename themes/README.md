@@ -9,7 +9,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | File | What it is |
 |---|---|
 | `theme.json` | colors, fonts, sizes, splash settings (keys below) |
-| `style.qss` | Qt stylesheet (like CSS). `{{colors.accent}}` is replaced with the value from `theme.json` |
+| `style.qss` | Qt stylesheet (like CSS). `{{colors.accent}}` is replaced with the value from `theme.json`; `{{file:icons/x.svg}}` with the full path of that theme file (for `url(...)`) |
 | `icons/<name>.svg` | icons by name |
 | `fonts/*.ttf`, `fonts/*.otf` | fonts, registered on start; use their family names in `fonts.*` |
 | `splash/logo.svg` | logo in the boot splash and the tray icon of notifications (path set by `splash.logo`) |
@@ -19,11 +19,11 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | Key | Meaning |
 |---|---|
 | `colors.bg` | window background |
-| `colors.panel`, `colors.panel_alt` | side panel, raised elements |
-| `colors.text`, `colors.text_dim` | main and secondary text |
+| `colors.panel`, `colors.panel_alt`, `colors.button`, `colors.hover` | side panel, raised elements, buttons, hover background |
+| `colors.text`, `colors.text_dim`, `colors.text_disabled` | main, secondary and disabled text |
 | `colors.accent`, `colors.accent2` | highlights, selection |
 | `colors.ok`, `colors.warn`, `colors.error` | statuses, allow / notice / error |
-| `colors.border` | lines and frames |
+| `colors.border`, `colors.border_strong` | lines and frames; check box frames and hovered fields |
 | `colors.user_bubble`, `colors.agent_bubble` | message backgrounds |
 | `fonts.ui`, `fonts.mono`, `fonts.size` | UI font family, monospace family, size in pt |
 | `radius`, `spacing` | corner radius and gaps, px |
@@ -37,6 +37,8 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 
 `send, stop, preview, claude, agy, project, chat, add, add_chat, settings, allow, deny, original, warning, thread, task, activity, search, bookmark, brief, archive, delete, split, done, return, note, attach, image, file`
 
+Tree arrows: `branch_closed`, `branch_open` (used by `style.qss` through `{{file:icons/branch_*.svg}}`; `branch_open` is also the down arrow of combo and spin boxes). `arrow_up`: up arrow of spin boxes. `check`, `check_partial`: the tick and the dash inside a ticked or partly ticked check box.
+
 (`channel` is no longer used.)
 
 ## objectName list (for `#Name` selectors in style.qss)
@@ -49,7 +51,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `ProjectsHeader` | "PROJECTS" title |
 | `ProjectTree` | the tree of projects and their chats |
 | `ProjectItem`, `ProjectName` | project row and its name; property `archived` = `true` / `false` |
-| `AddChatButton` | `+` on a project row (shown on hover): New chat |
+| `AddChatButton` | `+` on a project row (always shown): New chat |
 | `ChatItem`, `ChatName` | chat row under a project and its `# title`; property `archived` |
 | `AddProjectButton` | **Add** under the tree: New project |
 | `ShowArchivedToggle` | "Show archived" switch |
@@ -99,6 +101,7 @@ Anything your theme lacks (a key, an icon, a font) is taken from `default`. A br
 | `TranslateButton` | Translate on an imported message |
 | `ImportDialog`, `ImportTree` | Import sessions dialog, its folder → session tree |
 | `ImportRescan`, `ImportButton` | Rescan and Import buttons |
+| `ImportCollapseAll` | Collapse all / Expand all: fold the sessions of every folder |
 | `ImportProjectName` | name of a new project, in a folder row |
 | `ImportChatCombo`, `ImportIntoChat` | Chat list of one session, Into chat list for all checked |
 | `ImportMayBeOpen`, `ImportAlready` | "may be open now", "already in BabelDeck" marks |

@@ -230,3 +230,72 @@ def test_workspace_import_skips_duplicates(env, qtbot):
     qtbot.waitUntil(lambda: bool(done), timeout=3000)
     assert done == [(1, ["Fix wheel: already in BabelDeck"])]
     assert len(store.threads(general.id)) == 1
+
+
+def _rows_text(d):
+    return sorted(d.tree.topLevelItem(i).child(j).text(0)
+                  for i in range(d.tree.topLevelItemCount()) for j in range(d.tree.topLevelItem(i).childCount()))
+
+
+def test_scan_saved_and_reused(env):
+    store, ws, make, game, general, roadmap, read, scans = env
+    first = make()
+    assert len(scans) == 1
+    again = make()
+    assert len(scans) == 1  # opened from the saved scan, no new scan
+    assert again.status.text().startswith("Last scan") and "Rescan to update" in again.status.text()
+    assert _rows_text(again) == _rows_text(first)
+
+
+def test_rescan_refreshes_saved_scan(env, qtbot):
+    store, ws, make, game, general, roadmap, read, scans = env
+    make()
+    d = make(sessions=SESSIONS[:1])
+    assert len(_rows_text(d)) == len(SESSIONS)  # still the saved scan
+    d.scan()
+    qtbot.waitUntil(lambda: len(scans) == 2 and d.status.text() != "Scanning…", timeout=3000)
+    assert len(_rows_text(d)) == 1
+    assert len(_rows_text(make())) == 1 and len(scans) == 2  # the new scan is the saved one now
+
+
+def test_broken_saved_scan_scans_again(env):
+    store, ws, make, game, general, roadmap, read, scans = env
+    store.set_setting("import_scan", "{broken")
+    make()
+    assert len(scans) == 1
+
+
+def test_columns_fit_longest_value_on_screen(env):
+    make = env[2]
+    d = make([found("c1", "E:/Game", "x" * 120), found("c3", "E:/NewTool", "Start the tool")])
+    d.show()
+    expanded = d.tree.columnWidth(0)
+    d.collapse_button.click()
+    assert d.tree.columnWidth(0) < expanded  # the folded long title no longer counts
+    name = d.tree.itemWidget(d.tree.topLevelItem(1), 2)
+    before = d.tree.columnWidth(2)
+    name.setText("A much longer name for the new project")
+    assert d.tree.columnWidth(2) > before
+    assert d.tree.columnWidth(2) >= name.fontMetrics().horizontalAdvance(name.text())
+
+
+def test_collapse_all_fits_columns_once(env, monkeypatch):
+    calls = []
+    fit = ImportDialog._fit_columns
+    monkeypatch.setattr(ImportDialog, "_fit_columns", lambda self, *a: (calls.append(1), fit(self)))
+    d = env[2]()
+    calls.clear()
+    d.collapse_button.click()
+    d.collapse_button.click()
+    assert len(calls) == 2  # once per click, not once per folder (that froze the dialog)
+
+
+def test_collapse_all_toggles(env):
+    store, ws, make, game, general, roadmap, read, scans = env
+    d = make()
+    folders = [d.tree.topLevelItem(i) for i in range(d.tree.topLevelItemCount())]
+    assert folders and all(f.isExpanded() for f in folders)
+    d.collapse_button.click()
+    assert not any(f.isExpanded() for f in folders) and d.collapse_button.text() == "Expand all"
+    d.collapse_button.click()
+    assert all(f.isExpanded() for f in folders) and d.collapse_button.text() == "Collapse all"

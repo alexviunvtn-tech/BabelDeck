@@ -1,4 +1,4 @@
-/* BabelDeck default theme. {{a.b}} is replaced with values from theme.json. objectNames: themes/README.md */
+/* BabelDeck default theme. Double-brace placeholders (a key of theme.json, or file:<path in the theme>) are replaced when the theme loads. objectNames: themes/README.md */
 
 QWidget {
     background: {{colors.bg}};
@@ -9,27 +9,41 @@ QWidget {
 QMainWindow::separator { background: {{colors.border}}; width: 1px; }
 
 QPushButton, QToolButton {
-    background: {{colors.panel_alt}};
-    border: 1px solid {{colors.border}};
+    background: {{colors.button}};
+    color: {{colors.text}};
+    border: 1px solid {{colors.border_strong}};
     border-radius: {{radius}}px;
     padding: 5px 12px;
 }
-QPushButton:hover, QToolButton:hover { border-color: {{colors.accent}}; }
-QPushButton:disabled, QToolButton:disabled { color: {{colors.text_dim}}; }
+QPushButton:hover, QToolButton:hover { background: {{colors.hover}}; border-color: {{colors.accent}}; }
+QPushButton:pressed, QToolButton:pressed { background: {{colors.border_strong}}; }
+QPushButton:disabled, QToolButton:disabled { background: {{colors.panel}}; color: {{colors.text_disabled}}; border-color: {{colors.border}}; }
 QPushButton:checked, QToolButton:checked { border-color: {{colors.accent}}; color: {{colors.accent}}; }
+QPushButton:default { border-color: {{colors.accent}}; }
+QToolButton::menu-indicator { image: none; }
 
-QLineEdit, QPlainTextEdit, QTextEdit, QComboBox {
+/* Labels and check boxes take the colour of whatever panel they sit on */
+QLabel, QCheckBox { background: transparent; }
+
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox {
     background: {{colors.panel}};
     border: 1px solid {{colors.border}};
     border-radius: {{radius}}px;
     padding: 4px;
     selection-background-color: {{colors.accent2}};
 }
-QPlainTextEdit:focus, QLineEdit:focus { border-color: {{colors.accent}}; }
+QLineEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: {{colors.border_strong}}; }
+QPlainTextEdit:focus, QLineEdit:focus, QSpinBox:focus { border-color: {{colors.accent}}; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: {{colors.text_disabled}}; }
 
-QScrollBar:vertical { background: {{colors.bg}}; width: 8px; }
-QScrollBar::handle:vertical { background: {{colors.border}}; border-radius: 4px; min-height: 24px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QScrollBar:vertical { background: transparent; width: 10px; }
+QScrollBar:horizontal { background: transparent; height: 10px; }
+QScrollBar::handle { background: {{colors.border}}; border-radius: 4px; margin: 1px; }
+QScrollBar::handle:vertical { min-height: 24px; }
+QScrollBar::handle:horizontal { min-width: 24px; }
+QScrollBar::handle:hover { background: {{colors.border_strong}}; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 
 /* ---- sidebar ---- */
 #Sidebar { background: {{colors.panel}}; border-right: 1px solid {{colors.border}}; }
@@ -42,6 +56,9 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 #ActivityItem:hover { color: {{colors.accent}}; }
 #ActivityCount { background: {{colors.warn}}; color: {{colors.bg}}; border-radius: 8px; padding: 0 6px; }
 #ShowArchivedToggle { color: {{colors.text_dim}}; }
+#AddChatButton { padding: 1px 3px; border-radius: 4px; }
+#ImportTree::item { min-height: 26px; }
+#ImportTree QLineEdit, #ImportTree QComboBox { padding: 0 6px; }
 #StatusBadge { border-radius: 4px; padding: 0 4px; color: {{colors.bg}}; }
 #StatusBadge[status="working"] { background: {{colors.accent}}; }
 #StatusBadge[status="needs_permission"] { background: {{colors.warn}}; }
@@ -122,3 +139,95 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 /* ---- splash ---- */
 #BootSplash { background: {{colors.bg}}; }
 #SplashContinueButton { border-color: {{colors.accent}}; color: {{colors.accent}}; }
+
+/* Table and tree headers (Import sessions, Tasks): orange like the accent borders */
+QHeaderView { background: {{colors.panel}}; border: none; }
+QHeaderView::section {
+    background: {{colors.accent}};
+    color: {{colors.bg}};
+    font-weight: bold;
+    padding: 6px 8px;
+    border: none;
+    border-right: 1px solid {{colors.bg}};
+}
+QHeaderView::section:last { border-right: none; }
+QTableCornerButton::section { background: {{colors.accent}}; border: none; }
+
+/* Menu bar (File) and all menus, including the ⋯ and right-click menus */
+QMenuBar { background: {{colors.panel}}; border-bottom: 1px solid {{colors.border}}; }
+QMenuBar::item { background: transparent; padding: 4px 10px; border-radius: 4px; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: {{colors.panel_alt}}; color: {{colors.accent}}; }
+QMenu { background: {{colors.panel}}; border: 1px solid {{colors.border}}; padding: 4px; }
+QMenu::item { background: transparent; padding: 6px 20px 6px 28px; border-radius: 4px; }
+QMenu::item:selected { background: {{colors.panel_alt}}; color: {{colors.accent}}; }
+QMenu::item:disabled { color: {{colors.text_dim}}; }
+QMenu::icon { padding-left: 6px; }
+QMenu::separator { height: 1px; background: {{colors.border}}; margin: 4px 8px; }
+
+/* Drop-down lists of combo boxes (Chat, Model, Effort…) */
+QComboBox QAbstractItemView {
+    background: {{colors.panel}};
+    border: 1px solid {{colors.border}};
+    outline: 0;
+    selection-background-color: {{colors.panel_alt}};
+    selection-color: {{colors.accent}};
+}
+
+/* Expand / collapse arrows of trees (Import sessions, PROJECTS): orange, from icons/branch_*.svg */
+QTreeView::branch:has-children:!has-siblings:closed,
+QTreeView::branch:closed:has-children:has-siblings { border-image: none; image: url("{{file:icons/branch_closed.svg}}"); }
+QTreeView::branch:open:has-children:!has-siblings,
+QTreeView::branch:open:has-children:has-siblings { border-image: none; image: url("{{file:icons/branch_open.svg}}"); }
+
+/* Check boxes, also inside trees and tables (Import sessions): a light frame, orange when ticked */
+QCheckBox { spacing: 6px; }
+QCheckBox::indicator, QTreeView::indicator, QTableView::indicator, QListView::indicator {
+    width: 14px; height: 14px;
+    border: 1px solid {{colors.border_strong}};
+    border-radius: 3px;
+    background: {{colors.bg}};
+}
+QCheckBox::indicator:hover, QTreeView::indicator:hover, QTableView::indicator:hover, QListView::indicator:hover { border-color: {{colors.accent}}; }
+QCheckBox::indicator:checked, QTreeView::indicator:checked, QTableView::indicator:checked, QListView::indicator:checked {
+    background: {{colors.accent}}; border-color: {{colors.accent}}; image: url("{{file:icons/check.svg}}");
+}
+QCheckBox::indicator:indeterminate, QTreeView::indicator:indeterminate, QTableView::indicator:indeterminate, QListView::indicator:indeterminate {
+    background: {{colors.accent}}; border-color: {{colors.accent}}; image: url("{{file:icons/check_partial.svg}}");
+}
+QCheckBox::indicator:disabled { border-color: {{colors.border}}; background: {{colors.panel}}; }
+QCheckBox:disabled { color: {{colors.text_disabled}}; }
+
+/* Combo box and spin box arrows: orange chevrons instead of the dark system ones */
+QComboBox { padding-right: 22px; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 20px; border: none; }
+QComboBox::down-arrow { image: url("{{file:icons/branch_open.svg}}"); width: 12px; height: 12px; }
+QSpinBox { padding-right: 20px; }
+QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin: border; width: 18px; border: none; background: transparent; }
+QSpinBox::up-button { subcontrol-position: top right; }
+QSpinBox::down-button { subcontrol-position: bottom right; }
+QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: {{colors.hover}}; }
+QSpinBox::up-arrow { image: url("{{file:icons/arrow_up.svg}}"); width: 10px; height: 10px; }
+QSpinBox::down-arrow { image: url("{{file:icons/branch_open.svg}}"); width: 10px; height: 10px; }
+
+/* Trees and tables (Import sessions, Tasks) */
+QTreeView, QTableView, QListView {
+    background: {{colors.panel}};
+    alternate-background-color: {{colors.bg}};
+    border: 1px solid {{colors.border}};
+    border-radius: {{radius}}px;
+    outline: 0;
+}
+QTreeView::item, QTableView::item { padding: 3px 2px; }
+QTreeView::branch { background: transparent; }
+QTreeView::branch:selected { background: {{colors.panel_alt}}; }
+QTreeView::item:hover, QTableView::item:hover, QListView::item:hover { background: {{colors.hover}}; }
+QTreeView::item:selected, QTableView::item:selected, QListView::item:selected { background: {{colors.panel_alt}}; color: {{colors.text}}; }
+
+/* Group boxes (Settings), progress bar (Import sessions), tooltips, splitters */
+QGroupBox { border: 1px solid {{colors.border}}; border-radius: {{radius}}px; margin-top: 14px; padding: 10px 8px 8px 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {{colors.text_dim}}; }
+QProgressBar { background: {{colors.panel}}; border: 1px solid {{colors.border}}; border-radius: {{radius}}px; text-align: center; color: {{colors.text}}; min-height: 16px; }
+QProgressBar::chunk { background: {{colors.accent}}; border-radius: {{radius}}px; }
+QToolTip { background: {{colors.panel_alt}}; color: {{colors.text}}; border: 1px solid {{colors.border_strong}}; padding: 4px 6px; }
+QSplitter::handle { background: {{colors.border}}; }
+QDialogButtonBox QPushButton { min-width: 72px; }

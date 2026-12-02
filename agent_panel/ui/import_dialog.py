@@ -1,7 +1,8 @@
 """Import sessions: Claude Code sessions found on disk, grouped by folder, each with its own target
 chat. The agents' files are only read; the import itself runs in the background (Workspace.import_sessions)."""
+import json
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -18,6 +19,36 @@ from .theme import Theme
 IMPORTED = "Imported"
 NEW_CHAT = "New chat…"
 OPEN_TIP = "Close it in Claude Code before you write here."
+SCAN_KEY = "import_scan"  # setting: the last scan, so the dialog opens with it; Rescan refreshes it
+OPEN_WINDOW = timedelta(minutes=2)
+
+
+def _scan_to_json(at: datetime, sessions: list[FoundSession]) -> str:
+    return json.dumps({"at": at.isoformat(), "sessions": [
+        {"agent": s.agent, "session_id": s.session_id, "folder": str(s.folder), "title": s.title,
+         "updated_at": s.updated_at.isoformat(), "message_count": s.message_count,
+         "may_be_open": s.may_be_open, "path": str(s.path) if s.path else None} for s in sessions]})
+
+
+def _scan_from_json(text: str, now: datetime) -> tuple[datetime, list[FoundSession]] | None:
+    """The saved scan; "may be open" is checked again against the session file, the rest is as scanned."""
+    try:
+        data = json.loads(text)
+        sessions = []
+        for d in data["sessions"]:
+            path = Path(d["path"]) if d.get("path") else None
+            may_be_open = bool(d.get("may_be_open"))
+            if path is not None:
+                try:
+                    may_be_open = now - datetime.fromtimestamp(path.stat().st_mtime) < OPEN_WINDOW
+                except OSError:
+                    pass
+            sessions.append(FoundSession(d["agent"], d["session_id"], Path(d["folder"]), d["title"],
+                                         datetime.fromisoformat(d["updated_at"]), int(d["message_count"]),
+                                         may_be_open, path))
+        return datetime.fromisoformat(data["at"]), sessions
+    except (ValueError, KeyError, TypeError):
+        return None  # a broken cache is just a reason to scan again
 
 
 class ImportDialog(QDialog):
@@ -39,10 +70,16 @@ class ImportDialog(QDialog):
         self._total = 0
         self._running = False
 
+        self.collapse_button = QPushButton("Collapse all")
+        self.collapse_button.setObjectName("ImportCollapseAll")
+        self.collapse_button.setToolTip("Fold or unfold the sessions of every folder")
+        self.collapse_button.clicked.connect(self.toggle_collapse)
         rescan = QPushButton("Rescan")
         rescan.setObjectName("ImportRescan")
+        rescan.setToolTip("Look for sessions on disk again")
         rescan.clicked.connect(self.scan)
         top = QHBoxLayout()
+        top.addWidget(self.collapse_button)
         top.addStretch(1)
         top.addWidget(rescan)
 
@@ -51,6 +88,8 @@ class ImportDialog(QDialog):
         self.tree.setColumnCount(4)
         self.tree.setHeaderLabels(["Session", "", "Chat", ""])
         self.tree.itemChanged.connect(self._update)
+        self.tree.itemExpanded.connect(self._fit_columns)
+        self.tree.itemCollapsed.connect(self._fit_columns)
 
         self.into = QComboBox()
         self.into.setObjectName("ImportIntoChat")
@@ -81,10 +120,17 @@ class ImportDialog(QDialog):
         lay.addLayout(bottom)
         self.warning.hide()
         self.progress.hide()
-        self._scanned.connect(self._fill)
+        self._scanned.connect(self._on_scanned)
         workspace.import_progress.connect(self._on_progress)
         workspace.import_finished.connect(self._on_finished)
-        self.scan()
+        saved = _scan_from_json(store.get_setting(SCAN_KEY, ""), now()) if store.get_setting(SCAN_KEY, "") else None
+        if saved is None:
+            self.scan()  # the first time: nothing saved yet
+        else:
+            at, sessions = saved
+            self._fill(sessions)
+            self.status.setText(f"Last scan {at:%Y-%m-%d %H:%M} · {len(self._sessions)} sessions. "
+                                "Rescan to update.")
 
     # ------------------------------------------------------------ public
 
@@ -100,11 +146,41 @@ class ImportDialog(QDialog):
             except Exception as e:  # a broken folder must not kill the dialog
                 found = [e]
             try:
-                self._scanned.emit(found)
+                self._scanned.emit([now, found])
             except RuntimeError:  # the dialog is gone
                 pass
 
         threading.Thread(target=run, daemon=True, name="import-scan").start()
+
+    def toggle_collapse(self) -> None:
+        self.tree.blockSignals(True)  # collapseAll reports every item: fitting the columns each time froze the dialog
+        try:
+            if self.collapse_button.text() == "Collapse all":
+                self.tree.collapseAll()
+                self.collapse_button.setText("Expand all")
+            else:
+                self.tree.expandAll()
+                self.collapse_button.setText("Collapse all")
+        finally:
+            self.tree.blockSignals(False)
+        self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        """Every column as wide as its longest value on screen; the sessions of a folded folder don't count."""
+        for col in (0, 1, 3):
+            self.tree.resizeColumnToContents(col)
+        # Qt leaves out the styled check box and item padding of the first column
+        self.tree.setColumnWidth(0, self.tree.columnWidth(0) + 24)
+        widths = [self.tree.header().sectionSizeHint(2)]
+        for folder in self._folders():
+            rows = [folder] + ([folder.child(i) for i in range(folder.childCount())] if folder.isExpanded() else [])
+            for row in rows:
+                w = self.tree.itemWidget(row, 2)
+                if isinstance(w, QLineEdit):  # its size hint ignores the text
+                    widths.append(w.fontMetrics().horizontalAdvance(w.text()) + 24)
+                elif w is not None:
+                    widths.append(w.sizeHint().width())
+        self.tree.setColumnWidth(2, max(widths))
 
     def session_of(self, item: QTreeWidgetItem) -> FoundSession:
         return self._sessions[item.data(0, Qt.UserRole)]
@@ -125,6 +201,12 @@ class ImportDialog(QDialog):
 
     # ------------------------------------------------------------ tree
 
+    def _on_scanned(self, result: list) -> None:
+        at, found = result
+        if not (found and isinstance(found[0], Exception)):
+            self._store.set_setting(SCAN_KEY, _scan_to_json(at, found))
+        self._fill(found)
+
     def _fill(self, found: list) -> None:
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -140,8 +222,8 @@ class ImportDialog(QDialog):
         for indexes in groups.values():
             self._add_folder(indexes)
         self.tree.expandAll()
-        for col in (0, 1, 3):
-            self.tree.resizeColumnToContents(col)
+        self.collapse_button.setText("Collapse all")
+        self._fit_columns()
         self.tree.blockSignals(False)
         if not self.status.text().startswith("Scan failed"):
             self.status.setText(f"{len(self._sessions)} sessions" if self._sessions else "No sessions found.")
@@ -160,6 +242,7 @@ class ImportDialog(QDialog):
             name = QLineEdit(folder.name)
             name.setObjectName("ImportProjectName")
             name.setToolTip("Name of the new project")
+            name.textChanged.connect(self._fit_columns)
             self.tree.setItemWidget(item, 2, name)
         chats = self._store.chats(project.id) if project else []
         for i in indexes:
@@ -186,6 +269,7 @@ class ImportDialog(QDialog):
                 note.setToolTip(f"The session changed in the last 2 minutes. {OPEN_TIP}")
         combo = QComboBox()
         combo.setObjectName("ImportChatCombo")
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         for chat in chats:
             combo.addItem(chat.title, chat.id)
         if combo.findText(IMPORTED, Qt.MatchFixedString) < 0:

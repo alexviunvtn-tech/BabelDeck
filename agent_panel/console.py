@@ -20,6 +20,16 @@ def attach_hidden_console(kernel32=None, user32=None) -> bool:
     return True
 
 
+def set_app_id(app_id: str, shell32=None) -> None:
+    """Windows groups taskbar buttons by this id: without it the panel shows up as pythonw/Python."""
+    if shell32 is None:
+        if sys.platform != "win32":
+            return
+        import ctypes
+        shell32 = ctypes.windll.shell32
+    shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+
+
 def redirect_output(log_path: Path) -> None:
     """pythonw has no stdout/stderr: send errors to a log file instead of losing them."""
     if sys.stderr is not None:

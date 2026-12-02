@@ -544,12 +544,14 @@ def main() -> int:
     from agent_panel.ui.theme import apply_theme, load_theme
     from agent_panel.workspace import Workspace
 
-    from agent_panel.console import attach_hidden_console, redirect_output
+    from agent_panel.console import attach_hidden_console, redirect_output, set_app_id
 
     ensure_dirs()
     redirect_output(DATA_DIR / "panel.log")  # started by the shortcut (pythonw): keep errors
     attach_hidden_console()
+    set_app_id("BabelDeck")
     app = QApplication(sys.argv)
+    app.setApplicationName("BabelDeck")
     store = Store(DATA_DIR / "panel.db")
     theme = load_theme(store.get_setting("theme", "default"))
     apply_theme(app, theme)
@@ -576,12 +578,12 @@ def main() -> int:
 
     if store.get_setting("splash", "1") == "1" and theme.value("splash.enabled"):
         splash = BootSplash(theme)
-        splash.finished.connect(lambda _ok: window.show())
+        splash.finished.connect(lambda _ok: window.showMaximized())
         splash.show()
         splash.start(run_checks(DATA_DIR / "panel.db", MODELS_DIR, theme, agy_catalog=AGY_CATALOG))
     else:
         threading.Thread(target=AGY_CATALOG.models, daemon=True).start()  # the splash check does this otherwise
-        window.show()
+        window.showMaximized()
     code = app.exec()
     workspace.shutdown()
     worker.shutdown()

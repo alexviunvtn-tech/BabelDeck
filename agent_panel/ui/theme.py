@@ -12,6 +12,7 @@ from agent_panel.paths import THEMES_DIR
 
 DEFAULT = "default"
 _PLACEHOLDER = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
+_FILE = re.compile(r"\{\{\s*file:([^}\s]+)\s*\}\}")  # {{file:icons/x.svg}}: a theme file, for url(...)
 
 
 class Theme:
@@ -95,7 +96,14 @@ def render_qss(theme: Theme) -> str:
             theme.warnings.append(f"style.qss uses unknown key {m.group(1)}")
             return ""
 
-    return _PLACEHOLDER.sub(repl, text)
+    def file_repl(m: re.Match) -> str:
+        p = theme.path(m.group(1))
+        if p is None:
+            theme.warnings.append(f"style.qss uses missing file {m.group(1)}")
+            return ""
+        return p.resolve().as_posix()
+
+    return _PLACEHOLDER.sub(repl, _FILE.sub(file_repl, text))
 
 
 def _qss_parses(app: QApplication, qss: str) -> bool:

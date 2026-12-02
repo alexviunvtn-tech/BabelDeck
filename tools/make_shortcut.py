@@ -1,7 +1,8 @@
-"""Create a desktop shortcut "Agent Panel" that starts the panel without a console window.
+"""Create a desktop shortcut "BabelDeck" that starts the panel without a console window.
 
 Usage:  .venv\\Scripts\\python tools\\make_shortcut.py
-The icon is rendered from the default theme's splash logo into %APPDATA%\\AgentPanel\\agent_panel.ico.
+The icon is rendered from the default theme's splash logo into %APPDATA%\\BabelDeck\\babeldeck.ico.
+An old "Agent Panel" shortcut on the desktop is removed.
 """
 import os
 import subprocess
@@ -22,7 +23,7 @@ $s.TargetPath = $env:AP_TARGET
 $s.Arguments = '-m agent_panel'
 $s.WorkingDirectory = $env:AP_ROOT
 $s.IconLocation = $env:AP_ICON
-$s.Description = 'Agent Panel'
+$s.Description = 'BabelDeck'
 $s.Save()
 """
 
@@ -44,11 +45,12 @@ def main() -> int:
         print(f"not found: {pythonw}. Create the venv first (README, Установка).")
         return 1
     ensure_dirs()
-    icon = DATA_DIR / "agent_panel.ico"
+    icon = DATA_DIR / "babeldeck.ico"
     make_icon(icon)
     desktop = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
                              capture_output=True, text=True, check=True).stdout.strip()
-    link = Path(desktop) / "Agent Panel.lnk"
+    (Path(desktop) / "Agent Panel.lnk").unlink(missing_ok=True)  # the shortcut this script made before the rename
+    link = Path(desktop) / "BabelDeck.lnk"
     env = dict(os.environ, AP_LINK=str(link), AP_TARGET=str(pythonw), AP_ROOT=str(ROOT), AP_ICON=str(icon))
     subprocess.run(["powershell", "-NoProfile", "-Command", PS], env=env, check=True)  # paths via env: no quoting
     print(f"created {link}")

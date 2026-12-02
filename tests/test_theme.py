@@ -114,3 +114,19 @@ def test_wrong_type_falls_back(qapp, themes, own, key):
     assert t.value(key) == load_theme("default", themes).value(key)
     assert any(key in w for w in t.warnings)
     apply_theme(qapp, t)  # must not raise
+
+
+def test_qss_file_placeholder_resolves():
+    t = load_theme("default")
+    qss = render_qss(t)
+    assert "{{" not in qss and "branch_closed.svg" in qss and "branch_open.svg" in qss
+    assert not [w for w in t.warnings if "missing file" in w]
+    closed = qss.split("branch_closed.svg")[0].rsplit('url("', 1)[1] + "branch_closed.svg"
+    assert Path(closed).is_file()
+
+
+def test_missing_qss_file_warns(themes):
+    write_json(themes / "custom" / "theme.json", {})
+    (themes / "custom" / "style.qss").write_text('QWidget { image: url("{{file:icons/nope.svg}}"); }', encoding="utf-8")
+    t = load_theme("custom", themes)
+    assert "{{" not in render_qss(t) and any("icons/nope.svg" in w for w in t.warnings)

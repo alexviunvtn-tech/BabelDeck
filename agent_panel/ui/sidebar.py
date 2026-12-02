@@ -28,22 +28,6 @@ def _worst(statuses) -> Status:
     return max(statuses, key=_URGENCY.__getitem__, default="idle")
 
 
-class _ProjectRow(QWidget):
-    """The `+` (New chat) shows while the mouse is over the project's row."""
-
-    def __init__(self, plus: QToolButton):
-        super().__init__()
-        self._plus = plus
-
-    def enterEvent(self, event) -> None:
-        self._plus.show()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._plus.hide()
-        super().leaveEvent(event)
-
-
 class Sidebar(QWidget):
     chat_selected = Signal(int)
     activity_selected = Signal()
@@ -259,9 +243,8 @@ class Sidebar(QWidget):
             plus.setObjectName("AddChatButton")
             plus.setIcon(self._theme.icon("add_chat"))
             plus.setToolTip("New chat")
-            plus.hide()
             plus.clicked.connect(lambda: self.add_chat_requested.emit(item_id))
-            row = _ProjectRow(plus)
+            row = QWidget()
             row.setObjectName("ProjectItem")
             label.setObjectName("ProjectName")
         else:
